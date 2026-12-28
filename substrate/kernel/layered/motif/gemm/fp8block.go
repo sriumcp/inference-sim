@@ -14,6 +14,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // The block-FP8 linear's kernels (range 11-19 and 50-54 of this family).
@@ -50,6 +51,11 @@ const (
 	// AlgoPacked is added where the engine's activation quantization writes the kernel's packed exponent-only scales
 	// itself, so that no launch repacks them.
 	AlgoPacked = 1 << 4
+	// AlgoTransposed is added where sm100_fp8_gemm_1d1d computes the transposed product (layout.swap_ab).
+	AlgoTransposed = 1 << 5
+	// AlgoLinked is added where the product is a dependent launch: DeepGEMM's with deep_gemm.set_pdl, FlashInfer's CuTe DSL one always: the product launches
+	// behind the quantization it reads, whose own code triggers it.
+	AlgoLinked = 1 << 6
 )
 
 // Integers of the block-FP8 kernels.
@@ -146,7 +152,7 @@ func DeepGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 		return dst, fmt.Errorf("layer 3 (cost): DeepGEMM tile %v", inst.Tile)
 	}
 	mcA, mcB := int64(1), int64(1)
-	switch inst.Algo &^ AlgoPacked {
+	switch inst.Algo &^ (AlgoPacked | AlgoTransposed | AlgoLinked) {
 	case AlgoClusterM:
 		mcB = 2
 	case AlgoClusterN:
@@ -156,12 +162,21 @@ func DeepGEMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 	if bm > 64 {
 		ilp = 2
 	}
-	if env != nil && env.Chip != nil && inst.Algo&AlgoPacked == 0 {
+	tiles := motifs.Cdiv(m, bm) * motifs.Cdiv(n, bn)
+	if env != nil && env.Chip != nil {
 		if major, ok := env.Chip.CapabilityMajor(); ok && major == 10 {
-			dst = packScales(m, motifs.Cdiv(k, FP8BK), &s, dst)
+			if inst.Algo&AlgoPacked == 0 {
+				dst = packScales(m, motifs.Cdiv(k, FP8BK), &s, dst)
+			}
+			t := tiled{tiles: tiles, rows: bm, cols: bn, flops: trtform.FP8Flops, num: block8Num, den: block8Den, pad: tiledRows, in: [2]int64{m, n}}
+			if inst.Algo&AlgoTransposed != 0 {
+				t.pad = 0
+			}
+			w := t.work(m, n, k, env, &s)
+			w.Linked = inst.Algo&AlgoLinked != 0
+			return append(dst, w), nil
 		}
 	}
-	tiles := motifs.Cdiv(m, bm) * motifs.Cdiv(n, bn)
 	return append(dst, fp8Main(tiles, bm, bn, motifs.Cdiv(k, FP8BK), mcA, mcB, ilp, m, n, fp8U2(m, n, k), int64(inst.Stages), &s)), nil
 }
 

@@ -150,7 +150,7 @@
     "vllm/v1/attention/backends/flash_attn.py:1311-1330,1332-1570",
     "vllm/utils/torch_utils.py:158-181,988-990"
    ],
-   "note": "kv update (5, 6) + forward (12-16, 17-20) = (17-21, 23-26) per layer vs the recipe's (20, 21): within the count uncertainty, no change"
+   "note": "read line by line with dispatches, views and frames apart, as attn.forward_flashinfer_xqa: kv update 2 ops (dispatch, new_empty), 2 views (transpose, split), 10 frames; forward 2 ops (dispatch, empty_like), 14 views (transpose, split, canonicalize x2, cu_seqlens shape, expand x2 and canonicalize x2, slices x2, strides x3), 28 frames (op call, 8 wrappers, group function, forward, split x2, canonicalize x2, is_quantized, _descale x2 with canonicalize x2 and buffer reads x2, window, kernel call x2, maybe_contiguous x3): 4, 16, 38. The recipe's (20, 21) charged every view as a dispatch"
   },
   {
    "id": "attn.forward_flashinfer_xqa",

@@ -88,7 +88,7 @@ func setup(t *testing.T, tp int, hidden, vocab int) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := r3.NewHarness(t, lo.Rows(), rules.Chooser{allreduce.Set(), ncclsel.Set()})
+	h := r3.NewHarnessAt(t, lo.Rows(), rules.Chooser{allreduce.Set(), ncclsel.Set()}, layeredtest.Theta(t))
 	return fixture{lo: lo, arNorm: &p.Forward[0], logits: &p.Forward[1], arRow: id, h: h}
 }
 
@@ -105,8 +105,9 @@ func counts(tokens, requests int, graph bool) *op.Counts {
 // launches after embedding_gather) and head/logits_all_gather
 // WHEN Layer 5 lowers the plan's entries, Layer 4 (vLLM's all-reduce rules, ncclsel) chooses and
 // Layer 3 (motif/coll) costs, priced by the waves form at the θ of record
-// THEN each op's (G, H) equals round 3's to 1e-9 relative.
-func TestCollectivesMatchRound3(t *testing.T) {
+// THEN each op's host time equals round 3's to 1e-9 relative, and an op round 3 runs on the GPU runs on it. (Its device time
+// is no reference: round 3 fitted these kernels, and motif/coll counts their rounds from the source.)
+func TestCollectivesPayRound3sHostTime(t *testing.T) {
 	fx := r3.Load(t)
 	th, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: layeredtest.Chip(t)})
 	if err != nil {
@@ -163,9 +164,9 @@ func TestCollectivesMatchRound3(t *testing.T) {
 			}
 			G, H := f.h.Price(t, probs)
 			G, H = mult*G, mult*H
-			e := max(rel(G, wantG), rel(H, wantH))
+			e := rel(H, wantH)
 			worst = max(worst, e)
-			if e > 1e-9 {
+			if e > 1e-9 || (G > 0) != (wantG > 0) {
 				names := []string{}
 				for _, la := range l.Launches {
 					names = append(names, la.Name)

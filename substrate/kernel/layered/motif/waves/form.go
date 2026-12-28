@@ -19,6 +19,7 @@ var (
 	// Programming Guide, arithmetic instructions throughput per compute capability, 9.0: 128 results
 	// per clock per SM for 32-bit floating-point add, multiply, multiply-add).
 	fp32FlopsPerClockPerSM = 256.0
+	fp8PerBF16             = 2.0 // the tensor cores' 8-bit operations in the time of one 16-bit one
 	// driverFloor is the floor of a graph replay's driver share as a fraction of t_host
 	// (shared.t_drv: t_drv = max(t_host - t_pyop, 0.05 t_host); COEFFICIENTS.md P3).
 	driverFloor = 0.05

@@ -4,6 +4,8 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 )
 
 // TestSpreadMatchesDrawnRouting draws experts whose pick chances follow the spread's Beta law and
@@ -28,7 +30,7 @@ func TestSpreadMatchesDrawnRouting(t *testing.T) {
 		}
 	}
 	for _, r := range []Routing{{T: 16, E: 128, K: 4, Spread: 350}, {T: 200, E: 256, K: 8, Spread: 1200}} {
-		a, b := r.beta()
+		a, b := r.beta(float64(r.T))
 		const experts, bm = 60000, 16
 		var active, tiles float64
 		for range experts {
@@ -60,5 +62,23 @@ func TestSpreadMatchesDrawnRouting(t *testing.T) {
 	u, w := Routing{T: 64, E: 128, K: 4}, Routing{T: 64, E: 128, K: 4, Spread: 1000000}
 	if math.Abs(w.Active()/u.Active()-1) > 1e-2 || math.Abs(w.Tiles(8)/u.Tiles(8)-1) > 1e-2 {
 		t.Errorf("spread 1000: active %.3f tiles %.3f, uniform %.3f %.3f", w.Active(), w.Tiles(8), u.Active(), u.Tiles(8))
+	}
+}
+
+// GIVEN an expert-use spread that grows with the step WHEN steps of fewer and more tokens than the spread was measured at are
+// routed THEN the small one uses fewer experts than under a fixed spread, the large one more, and at that size the two agree.
+func TestAGrowingSpreadEvensOutLargerSteps(t *testing.T) {
+	use := func(tokens, growth int64) float64 {
+		return Routing{T: tokens, E: 384, K: 6, Spread: 305, Growth: growth}.Active()
+	}
+	const at = model.SpreadTokens
+	if few, fixed := use(at/16, 130), use(at/16, 0); few >= fixed {
+		t.Errorf("a small step uses %.1f experts, %.1f under a fixed spread", few, fixed)
+	}
+	if many, fixed := use(at*16, 130), use(at*16, 0); many <= fixed {
+		t.Errorf("a large step uses %.1f experts, %.1f under a fixed spread", many, fixed)
+	}
+	if same, fixed := use(at, 130), use(at, 0); math.Abs(same/fixed-1) > 1e-9 {
+		t.Errorf("at the measured size a step uses %.3f experts, %.3f under a fixed spread", same, fixed)
 	}
 }

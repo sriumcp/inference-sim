@@ -3831,14 +3831,14 @@
             "Name": "expert_use",
             "Primitive": "",
             "Running": "",
-            "Scope": "uniform: the catalog's measured expert use (routing_spread 0.33) is not used: this core's coefficients were fitted with every expert equally likely (inference-sim#3205)",
+            "Scope": "uniform: the catalog's measured expert use (routing_spread 0.327) is not used: this core's coefficients were fitted with every expert equally likely (inference-sim#3205)",
             "Set": "blis-latency-kernel"
           }
         ],
         "engine_assumptions": [
           "all_reduce_message_limit = the custom lane for every message size: the engine runs a message above the custom kernel's size limit on NCCL; the pool's tensor-parallel all-reduce is priced from the custom lane at every size (inference-sim/inference-sim#2478)",
           "compilation_config.cudagraph_mode = PIECEWISE: priced in the mode the engine lowering resolves; the pinned vLLM also resolves the mode against the attention backend's cudagraph support and may run a lower mode or refuse this one, which the kernel does not see (inference-sim/inference-sim#2626); the default mode and the capture sizes agree with the pinned vLLM",
-          "expert_use = uniform: the catalog's measured expert use (routing_spread 0.33) is not used: this core's coefficients were fitted with every expert equally likely (inference-sim#3205)",
+          "expert_use = uniform: the catalog's measured expert use (routing_spread 0.327) is not used: this core's coefficients were fitted with every expert equally likely (inference-sim#3205)",
           "max_cudagraph_capture_size = 512: vLLM main's default (VllmConfig._set_cudagraph_sizes and _split_cudagraph_capture_sizes, vllm/config/vllm.py:2587-3003@3b3ffc97), as the deployment states neither max_cudagraph_capture_size nor cudagraph_capture_sizes: the interface default: one shared token ladder up to 512 (CudaPlatformBase.get_cudagraph_capture_defaults, vllm/platforms/cuda.py:640-652); a step above it runs with no graph",
           "moe_experts_kernel = triton : the registry has no grouped ramp for this experts kernel, so the routed term is priced by its weight format",
           "moe_routing = : the experts class vLLM resolves for mxfp4 routed experts (moe_backend \"\") is not resolved here, so no selection launch is counted",

@@ -111,6 +111,9 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 		}
 		var k plan.KernelImpl
 		k, err = blissglang.LayeredImplementation(string(r.prim), r.lib, r.variant, sm)
+		if rel.SerialDeepGEMM && r == rowDeepGEMM {
+			k = serialDeepGEMM(k)
+		}
 		if rel.WideDeepGEMM && major == 10 && r == rowDeepGEMM {
 			k = wideDeepGEMM(k)
 		}
@@ -123,6 +126,9 @@ func lowerQwen35Forward(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, 
 	q := qwen35Forward{mode: shapeflag.OwnTokens, expertsRow: rowTRTExperts, attentionRow: attention, tp: tp, attnTP: par.AttnTPSize, headTP: tp, dp: dp, ep: max(a.EpSize, 1), summed: a.EnableFusedMoeSumAllReduce, stored: g.Global.WeightDType, H: g.Global.HiddenSize, V: g.Global.VocabSize, cache: plan.DtypeBF16, arRow: rowJITAR, fp8Row: rowDeepGEMM, rel: rel}
 	if kvFP8[a.KvCacheDtype] {
 		q.cache = plan.DtypeFP8
+	}
+	if !rel.CopiesExpertScales {
+		q.mode |= shapeflag.ScalesInOrder
 	}
 	if major == 9 {
 		q.mode, q.aligned, q.expertsRow = 0, shapeflag.AlwaysAlignedUntuned, rowTritonMoE
@@ -539,7 +545,7 @@ func (q *qwen35Forward) experts(i int, kind *model.LayerKind) error {
 	if q.summed && q.expertsRow == rowTritonMoE {
 		sequence += shapeflag.SummedInDown
 	}
-	aux(q.entry(i, plan.RoleExperts, q.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N * q.ep / q.tp, K: q.H, Heads: q.mode, HeadDim: sequence, KVHeads: q.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format}, false))
+	aux(q.entry(i, plan.RoleExperts, q.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N * q.ep / q.tp, K: q.H, Heads: q.mode, HeadDim: sequence, KVHeads: q.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: format}, false))
 	q.stream(i, rowTritonEW, q.H, q.H*4*bf16Bytes, q.H*bf16Bytes, streamOps, 0).Join = true
 	return nil
 }

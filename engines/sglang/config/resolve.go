@@ -116,6 +116,8 @@ type Input struct {
 	Args  map[string]any
 	Chip  Chip
 	Model ModelFacts
+	// Release is what the server's release resolves otherwise than the pin; nil is the pin.
+	Release *Release
 }
 
 // Internal holds the four ServerArgs fields whose names start with an underscore. SGLang's
@@ -212,6 +214,7 @@ type resolver struct {
 	by       map[string]string
 	chip     Chip
 	model    ModelFacts
+	release  Release
 	// cgLocked is _cuda_graph_config_locked: the (phase, key) pairs of the CUDA-graph
 	// configuration a user set (cuda_graph_hook.py:32-101).
 	cgLocked map[[2]string]bool
@@ -258,7 +261,11 @@ func Resolve(in Input) (res *Resolved, err error) {
 	if err := checkAccepted(&raw, in); err != nil {
 		return nil, err
 	}
-	r := &resolver{raw: raw, cfg: cloneArgs(raw), by: map[string]string{}, chip: in.Chip, model: in.Model,
+	release := pin()
+	if in.Release != nil {
+		release = *in.Release
+	}
+	r := &resolver{raw: raw, release: release, cfg: cloneArgs(raw), by: map[string]string{}, chip: in.Chip, model: in.Model,
 		cgLocked: map[[2]string]bool{}}
 	defer func() {
 		if p := recover(); p != nil {

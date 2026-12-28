@@ -93,13 +93,13 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if f.kvBytes == 1 {
 		cache, cacheDtype, cacheBytes = fp8CacheFormat, plan.DtypeFP8, 1
 	}
-	kernels := shapeflag.ScoreBuffer
+	kernels := shapeflag.ScoreBuffer | shapeflag.TritonDecode
 	if hopper {
 		kernels = shapeflag.TritonBlocks
 	} else if june11 {
-		kernels = shapeflag.TritonScore
+		kernels = shapeflag.TritonScore | shapeflag.TritonDecode
 	} else if old {
-		kernels = shapeflag.LibraryBlocks
+		kernels = shapeflag.LibraryBlocks | shapeflag.TritonDecode
 	}
 	if att.Window > 0 { // block-sparse: index heads as many as the key-value heads, one index key head
 		w, key := (hq+2*hk+hk+1)*d, 0
@@ -111,6 +111,10 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		}
 		entry(i, plan.RoleLinear, dense, plan.PrimitiveShape{N: w, K: H, Format: mxfp8Format}, false, false)
 		entry(i, plan.RoleTokenStream, rowLamportQK, plan.PrimitiveShape{N: w, K: 2 * w, M: 2*w + 2*hk*d*cacheBytes + 2*d, Heads: 8, KVHeads: 1}, false, false)
+		if kernels&shapeflag.ScoreBuffer != 0 && !hopper && !old && !f.scoresFilled {
+			f.scoresFilled = true
+			kernels |= shapeflag.FillsBuffer // indexer_msa.py MiniMaxM3IndexerMSAMetadataBuilder.build, once a step
+		}
 		entry(i, plan.RoleBlockSparseAttention, rowTritonEW, plan.PrimitiveShape{M: kernels, K: key, Heads: hq, KVHeads: hk, HeadDim: d,
 			Window: m3TopKBlocks, Dtype: cacheDtype}, false, false)
 		all, decode, prefill := m3Break, m3BreakDecode, m3BreakPrefill
@@ -119,7 +123,7 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			all, decode, prefill = m3TritonBreak, m3TritonBreakDecode, m3TritonBreakPrefill
 			f.eagerAttention = &m3TritonAttention
 		} else if old {
-			prefill = m3BreakPrefillV024
+			decode, prefill = m3TritonBreakDecode, m3BreakPrefillV024 // the same launchers score, select and attend the decode rows
 		}
 		if l := f.last(); l != nil && f.eagerMin > 0 {
 			l.EagerHost = &[]plan.HostTerm{{Count: all}, {Count: decode, Decode: true}, {Count: prefill, Prefill: true}}
@@ -218,12 +222,13 @@ func m3Experts(f *forwardBuilder, i int, kind *model.LayerKind, ex *model.Node, 
 		f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: f.H, M: ex.TopK}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	}
-	f.entry(i, plan.RoleExperts, row, plan.PrimitiveShape{M: ex.TopK, N: n, K: f.H, Experts: ex.Experts, Spread: ex.SpreadMilli(),
+	f.entry(i, plan.RoleExperts, row, plan.PrimitiveShape{M: ex.TopK, N: n, K: f.H, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(),
 		Format: format, Heads: heads, KVHeads: f.ep}, false, false)
 	if across {
 		f.entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: f.H}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	}
 	f.entry(i, plan.RoleGatedMLP, dense, plan.PrimitiveShape{N: sg.N / 2 / f.tp, K: f.H, M: sharedExpertSideStreamTokens, Format: mxfp8Format}, false, false)
+	f.addShared(i, f.H, rowInductor, 1)
 	return nil
 }

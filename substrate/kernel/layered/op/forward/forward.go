@@ -11,6 +11,7 @@ import (
 	"sort"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
@@ -52,7 +53,8 @@ type Lowerer struct {
 	// RoleAliases are Aliases that hold for one role's entries only (keyed by plan role), read
 	// first by RowIn: the same named row can stand for different launches in different roles.
 	RoleAliases map[string]map[[2]string][2]string
-	// group is whether the forward dispatches to a data-parallel expert group (a RoleMoEDispatch entry).
+	// group is whether the forward dispatches to a data-parallel expert group (a RoleMoEDispatch entry, or experts
+	// whose one launch exchanges the group's tokens).
 	group bool
 	// gathered are the entries that run over the attention data-parallel group's gathered rows, by
 	// the group's ranks: those between a RoleDPGather entry and the RoleDPScatter after it.
@@ -100,7 +102,7 @@ func New(p *plan.PoolPlan) (*Lowerer, error) {
 		if err := add(l.KernelImpl); err != nil {
 			return nil, err
 		}
-		o.group = o.group || l.Role == plan.RoleMoEDispatch
+		o.group = o.group || l.Role == plan.RoleMoEDispatch || l.Role == plan.RoleExperts && l.Shape.Heads&shapeflag.MegaMoE != 0
 	}
 	if err := o.gatherRegions(p.Forward); err != nil {
 		return nil, err
@@ -390,15 +392,11 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 	if r.Counts == nil {
 		return dst, nil
 	}
-	if l.When != (plan.StepWhen{}) || l.Ranks > 1 {
-		if !l.When.Holds(c.Prompt, o.Padded(c)) {
-			return dst, nil
-		}
-		if l.Ranks > 1 {
-			cc := *c
-			cc.RowRanks = l.Ranks
-			c = &cc
-		}
+	ranks := c.RowRanks
+	if l.Ranks > 1 {
+		cc := *c
+		cc.RowRanks = l.Ranks
+		c = &cc
 	}
 	block := o.Plan.Drafts.BlockQueries > 0
 	if c.Pass > 0 && (!block || c.Pass != op.PassContext) || c.Pass == 0 && c.SampledRows > c.Requests && samples(l) {
@@ -420,9 +418,19 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 		c = &cc
 	}
 	c = o.Gathered(l, c)
+	if l.When != (plan.StepWhen{}) {
+		rows := *c // the rows the entry's layer holds: a data-parallel group's where the layer gathers them
+		rows.RowRanks = ranks
+		if !l.When.Holds(c.Prompt, o.Padded(&rows)) {
+			return dst, nil
+		}
+	}
 	n := len(dst)
 	dst, err := r.Counts(o, l, c, dst)
 	o.lane(l, o.Padded(c), dst[n:])
+	if n < len(dst) && l.Linked > 0 && c.Launch == plan.LaunchGraph && o.Padded(c) <= int64(l.Linked) {
+		dst[n].Desc.Shape.Linked = true
+	}
 	return dst, err
 }
 

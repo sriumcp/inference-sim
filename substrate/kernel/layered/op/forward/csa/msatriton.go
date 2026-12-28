@@ -20,8 +20,12 @@ import (
 // tritonScore is a prefill's index scores on the Triton kernel, hk index heads of keys of key bytes.
 func tritonScore(s *op.Shape, sp *Spans, r facts.RowID, g uint32, hk, key int64) op.Problem {
 	tiles, scored := queryTiles(s)
+	index := int64(0)
+	if key == keyBlock {
+		index = facts.IndexFP8
+	}
 	return tagged(r, dispatch.ProblemAttention, mcsa.KernelTritonScore,
-		motif.Shape{M: tiles * hk, K: scored * hk, Batch: sp.Rows * key, Groups: scoreQueryTile, Flags: g, Wide: [3]int64{cdiv(sp.Longest, keyBlock)}})
+		motif.Shape{M: tiles * hk, K: scored * hk, Batch: sp.Rows * key, Groups: scoreQueryTile, N: index, Flags: g, Wide: [3]int64{cdiv(sp.Longest, keyBlock)}})
 }
 
 // The launchers' grids (common/ops at 93d8f834). A decode launch splits a row's blocks over as many CTAs as keep its grid
@@ -67,55 +71,116 @@ func queryTiles(s *op.Shape) (tiles, blocks int64) {
 // prompts give it exactly). It is linear in the extents, so verifies stated by totals give what the same rows listed do.
 func blocksIn(sum, n, unit int64) int64 { return cdiv(2*sum+n*(unit-1), 2*unit) }
 
+// tritonBlocks runs the Triton kernels of one block-sparse entry.
+type tritonBlocks struct {
+	r           facts.RowID
+	g           uint32
+	hq, hk, top int64
+	entry, key  int64 // the bytes of a token's keys and values, and of its index key
+	cache       int64 // facts.CacheFP8, or 0 for bf16
+	index       int64 // facts.IndexFP8, or 0 for bf16
+	maxContext  int64
+}
+
+func newTritonBlocks(o *forward.Lowerer, l *plan.LoweredLayer, r facts.RowID, g uint32) (tritonBlocks, error) {
+	hq, hk, d, top := int64(l.Shape.Heads), int64(l.Shape.KVHeads), int64(l.Shape.HeadDim), int64(l.Shape.Window)
+	b := tritonBlocks{r: r, g: g, hq: hq, hk: hk, top: top, key: int64(l.Shape.K), maxContext: int64(o.Plan.MaxContext)}
+	switch l.Shape.Dtype {
+	case plan.DtypeBF16:
+		b.entry = 4 * hk * d
+	case plan.DtypeFP8:
+		b.entry, b.cache = 2*hk*d, facts.CacheFP8
+	}
+	if b.key == d {
+		b.index = facts.IndexFP8
+	}
+	if d != keyBlock || b.entry == 0 || top != topkChunks || b.key != d && b.key != 2*d {
+		return b, fmt.Errorf("layer 5 (operators): block-sparse attention entry (layer %d): the Triton kernels are read for head dim %d, %d blocks "+
+			"and bf16 or fp8 caches, not head dim %d, %d blocks, cache %q and index keys of %d bytes", l.Layer, keyBlock, topkChunks, d, top, l.Shape.Dtype, b.key)
+	}
+	return b, nil
+}
+
+// run appends a launch; linked is whether its launcher states a dependent launch (launch_pdl) behind a kernel that starts
+// its dependents (gdc_launch_dependents).
+func (b *tritonBlocks) run(dst []op.Problem, k facts.KernelID, one, two, ctas, steps, longest, read int64, linked bool) []op.Problem {
+	flags := b.g
+	if linked {
+		flags |= mcsa.FlagLinked
+	}
+	if ctas > 0 {
+		dst = append(dst, tagged(b.r, dispatch.ProblemAttention, k,
+			motif.Shape{M: ctas, K: steps, Batch: read, Groups: one, N: two, Flags: flags, Wide: [3]int64{longest}}))
+	}
+	return dst
+}
+
+// score is the decode rows' index scores: reqs requests at their mean context.
+func (b *tritonBlocks) score(dst []op.Problem, reqs, rows, ctx int64) []op.Problem {
+	blocks := decodeBlocks(ctx, reqs)
+	part := cdiv(blocks, splits(scoreChunks, scoreGrid, reqs))
+	return b.run(dst, mcsa.KernelTritonScoreDecode, b.hk, nextPow2(rows/reqs)|b.index, reqs*cdiv(blocks, part), reqs*blocks, part, ctx*b.key, false)
+}
+
+// choose is the decode rows' top-k, in chunks and their merge. A chunk owns its share of the longest sequence's blocks,
+// which inside a graph is the model's.
+func (b *tritonBlocks) choose(dst []op.Problem, reqs, rows, ctx int64) []op.Problem {
+	blocks := decodeBlocks(ctx, reqs)
+	longest := blocks
+	if m := cdiv(b.maxContext, keyBlock); b.g != 0 && m > longest {
+		longest = m
+	}
+	chunks := splits(topkChunks, topkGrid, rows*b.hk)
+	part := cdiv(longest, chunks)
+	steps := blocks/part*cdiv(part, mcsa.TritonTopKTile) + cdiv(blocks%part, mcsa.TritonTopKTile)
+	dst = b.run(dst, mcsa.KernelTritonTopKPartial, mcsa.TritonTopKTile, 0, rows*b.hk*chunks, rows*b.hk*steps, cdiv(min(part, blocks), mcsa.TritonTopKTile), 0, true)
+	return b.run(dst, mcsa.KernelTritonTopKMerge, chunks*b.top, 0, rows*b.hk, 0, 0, 0, true)
+}
+
+// attend is the decode rows' attention, in chunks and their merge, both launched behind the top-k before them.
+func (b *tritonBlocks) attend(dst []op.Problem, reqs, rows, ctx int64) []op.Problem {
+	chunks := splits(b.top, attendGrid, rows*b.hk)
+	selected := min(decodeBlocks(ctx, reqs), b.top)
+	dst = b.run(dst, mcsa.KernelTritonAttendDecode, max(nextPow2(b.hq/b.hk), decodeHeads), b.cache, rows*b.hk*chunks, rows*b.hk*selected,
+		min(cdiv(b.top, chunks), selected), min(ctx, rows*b.top*keyBlock)*b.entry, true)
+	return b.run(dst, mcsa.KernelTritonAttendMerge, chunks, 0, rows*b.hq, 0, 0, 0, true)
+}
+
+// selectPrefill is the prefill rows' top-k, a program a row and index head, which sorts the blocks up to its own.
+func (b *tritonBlocks) selectPrefill(dst []op.Problem, sp *Spans) []op.Problem {
+	longest := cdiv(sp.Longest, keyBlock)
+	sorts := sp.Tokens
+	if longest > mcsa.TritonTopKTile {
+		sorts = blocksIn(sp.Pairs, sp.Tokens, keyBlock*mcsa.TritonTopKTile)
+	}
+	return b.run(dst, mcsa.KernelTritonTopK, mcsa.TritonTopKTile, 0, sp.Tokens*b.hk, sorts*b.hk, cdiv(longest, mcsa.TritonTopKTile), 0, false)
+}
+
+// decodeBlocks is the index blocks of a request at the mean context.
+func decodeBlocks(ctx, reqs int64) int64 { return max(cdiv(cdiv(ctx, reqs), keyBlock), 1) }
+
 // blockTriton appends the launches: for decode rows the index scores, the top-k in chunks and its merge, the attention in
 // chunks and its merge; for prefill rows the scores, the top-k and the attention.
 func blockTriton(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, r facts.RowID, g uint32, dst []op.Problem) ([]op.Problem, error) {
-	hq, hk, d, top := int64(l.Shape.Heads), int64(l.Shape.KVHeads), int64(l.Shape.HeadDim), int64(l.Shape.Window)
-	size, key := int64(l.Shape.Dtype.Bits()/8), int64(l.Shape.K)
-	if d != keyBlock || l.Shape.Dtype != plan.DtypeBF16 || key != size*d || top != topkChunks {
-		return dst, fmt.Errorf("layer 5 (operators): block-sparse attention entry (layer %d): the Triton kernels are read for head dim %d, %d blocks "+
-			"and bf16 caches, not head dim %d, %d blocks, cache %q and index keys of %d bytes", l.Layer, keyBlock, topkChunks, d, top, l.Shape.Dtype, key)
+	b, err := newTritonBlocks(o, l, r, g)
+	if err != nil {
+		return dst, err
 	}
-	run := func(k facts.KernelID, a, b, ctas, steps, longest, read int64) {
-		dst = append(dst, tagged(r, dispatch.ProblemAttention, k,
-			motif.Shape{M: ctas, K: steps, Batch: read, Groups: a, N: b, Flags: g, Wide: [3]int64{longest}}))
-	}
-	entry := 2 * hk * d * size // a token's keys and values
-	reqs, rows, ctx, sp, _ := blockRows(s, top)
+	reqs, rows, ctx, sp, _ := blockRows(s, b.top)
 	if rows > 0 {
-		// Every request at the mean context.
-		blocks := max(cdiv(cdiv(ctx, reqs), keyBlock), 1)
-		part := cdiv(blocks, splits(scoreChunks, scoreGrid, reqs))
-		run(mcsa.KernelTritonScoreDecode, hk, nextPow2(rows/reqs), reqs*cdiv(blocks, part), reqs*blocks, part, ctx*key)
-
-		// A chunk of the top-k owns its share of the longest sequence's blocks, which inside a graph is the model's.
-		longest := blocks
-		if m := cdiv(int64(o.Plan.MaxContext), keyBlock); g != 0 && m > longest {
-			longest = m
-		}
-		chunks := splits(topkChunks, topkGrid, rows*hk)
-		part = cdiv(longest, chunks)
-		steps := blocks/part*cdiv(part, mcsa.TritonTopKTile) + cdiv(blocks%part, mcsa.TritonTopKTile)
-		run(mcsa.KernelTritonTopKPartial, mcsa.TritonTopKTile, 0, rows*hk*chunks, rows*hk*steps, cdiv(min(part, blocks), mcsa.TritonTopKTile), 0)
-		run(mcsa.KernelTritonTopKMerge, chunks*top, 0, rows*hk, 0, 0, 0)
-
-		chunks = splits(top, attendGrid, rows*hk)
-		selected := min(blocks, top)
-		run(mcsa.KernelTritonAttendDecode, max(nextPow2(hq/hk), decodeHeads), 0, rows*hk*chunks, rows*hk*selected,
-			min(cdiv(top, chunks), selected), min(ctx, rows*top*keyBlock)*entry)
-		run(mcsa.KernelTritonAttendMerge, chunks, 0, rows*hq, 0, 0, 0)
+		dst = b.score(dst, reqs, rows, ctx)
+		dst = b.choose(dst, reqs, rows, ctx)
+		dst = b.attend(dst, reqs, rows, ctx)
 	}
 	if sp.Tokens > 0 {
-		longest := cdiv(sp.Longest, keyBlock)
-		// A row's top-k sorts the blocks up to its own.
-		sorts := sp.Tokens
-		if longest > mcsa.TritonTopKTile {
-			sorts = blocksIn(sp.Pairs, sp.Tokens, keyBlock*mcsa.TritonTopKTile)
+		if l.Shape.Dtype != plan.DtypeBF16 {
+			return dst, fmt.Errorf("layer 5 (operators): block-sparse attention entry (layer %d): the Triton prefill kernel is read for bf16 caches, not %q", l.Layer, l.Shape.Dtype)
 		}
-		selected := sp.Long*top + blocksIn(sp.Read-sp.Long*top*keyBlock, sp.Tokens-sp.Long, keyBlock)
-		dst = append(dst, tritonScore(s, &sp, r, g, hk, key))
-		run(mcsa.KernelTritonTopK, mcsa.TritonTopKTile, 0, sp.Tokens*hk, sorts*hk, cdiv(longest, mcsa.TritonTopKTile), 0)
-		run(mcsa.KernelTritonAttend, nextPow2(hq/hk), 0, sp.Tokens*hk, selected*hk, min(longest, top), min(sp.Rows, sp.Read)*entry)
+		longest := cdiv(sp.Longest, keyBlock)
+		selected := sp.Long*b.top + blocksIn(sp.Read-sp.Long*b.top*keyBlock, sp.Tokens-sp.Long, keyBlock)
+		dst = append(dst, tritonScore(s, &sp, r, g, b.hk, b.key))
+		dst = b.selectPrefill(dst, &sp)
+		dst = b.run(dst, mcsa.KernelTritonAttend, nextPow2(b.hq/b.hk), 0, sp.Tokens*b.hk, selected*b.hk, min(longest, b.top), min(sp.Rows, sp.Read)*b.entry, false)
 	}
 	return dst, nil
 }

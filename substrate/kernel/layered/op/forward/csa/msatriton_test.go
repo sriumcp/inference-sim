@@ -7,6 +7,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	mcsa "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
@@ -36,20 +37,27 @@ func m3Entry(t *testing.T, hq, hk, chain int, change func(*plan.PrimitiveShape))
 	return o, &p.Forward[0]
 }
 
-// launches is the work of the step's kernels, without the host's.
-func launches(t *testing.T, o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) []motif.Work {
+// launch is one kernel launch of a step: its programs, the loop steps they take together, and its work.
+type launch struct {
+	programs, steps int64
+	motif.Work
+}
+
+// launches is the step's kernels, without the host's.
+func launches(t *testing.T, o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) []launch {
 	t.Helper()
-	var ws []motif.Work
+	hopper := motif.Env{SMs: hopperSMs, Chip: &hardware.Chip{ComputeCapability: "9.0"}}
+	var ws []launch
 	for _, p := range problems(t, o, l, s) {
 		k, ok := mcsa.KernelOf(p.Desc.Shape.Flags)
 		if !ok {
 			continue
 		}
-		w, err := motifs.Coster{}.Cost(facts.Instance{Kernel: k}, p.Desc.Shape, motif.Load{}, facts.KernelFacts{}, &motif.Env{SMs: hopperSMs})
+		w, err := motifs.Coster{}.Cost(facts.Instance{Kernel: k}, p.Desc.Shape, motif.Load{}, facts.KernelFacts{}, &hopper)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ws = append(ws, w)
+		ws = append(ws, launch{p.Desc.Shape.M, p.Desc.Shape.K, w})
 	}
 	return ws
 }
@@ -75,23 +83,21 @@ func (c *tally) cta(steps int) {
 	}
 }
 
-func (c *tally) check(t *testing.T, name string, w motif.Work, flops, slack float64) {
+func (c *tally) check(t *testing.T, name string, w launch, slack float64) {
 	t.Helper()
-	if n := int(w.Units); n != c.grid && n != c.busy {
+	if n := int(w.programs); n != c.grid && n != c.busy {
 		t.Errorf("%s: %d CTAs, the program has %d, %d of them with work", name, n, c.grid, c.busy)
 	}
-	if got, want := w.TCBF16*w.Units, flops*float64(c.steps); math.Abs(got-want) > slack*want+1 {
-		t.Errorf("%s: %g tensor operations, the program's %d steps do %g", name, got, c.steps, want)
+	if want := float64(c.steps); c.steps > 0 && math.Abs(float64(w.steps)-want) > slack*want+1 {
+		t.Errorf("%s: %d steps, the program's CTAs take %d", name, w.steps, c.steps)
 	}
 }
 
 // GIVEN MiniMax-M3's launchers and kernel programs at vLLM 93d8f834 (common/ops/index_topk.py, sparse_attn.py), looped here
 // CTA by CTA as their source does
 // WHEN steps of decodes, of verifies and of prompts are lowered
-// THEN each launch has the program's CTAs and does the tensor operations of the program's steps: a scored block is the padded
-// query rows by 128 keys by 128 dimensions, an attended one that twice (keys, then values), and none sorts on tensor cores.
+// THEN each launch has the program's CTAs and takes the steps they loop over, a scored or an attended block each.
 func TestTritonBlockSparseLaunchesDoWhatTheProgramsLoop(t *testing.T) {
-	const dot = 2 * 128 * 128 // a query row against a block's keys
 	for _, h := range []struct{ hq, hk int }{{8, 1}, {16, 1}, {16, 4}, {64, 4}} {
 		for _, d := range []struct{ reqs, width, ctx int }{{1, 1, 100}, {1, 1, 9000}, {3, 1, 2048}, {64, 1, 9001}, {300, 1, 1500}, {1, 4, 9000}, {16, 4, 5000}, {128, 4, 700}} {
 			o, l := m3Entry(t, h.hq, h.hk, d.width-1, nil)
@@ -132,12 +138,11 @@ func TestTritonBlockSparseLaunchesDoWhatTheProgramsLoop(t *testing.T) {
 			for range rows * h.hq {
 				combine.cta(0)
 			}
-			padded := max(h.hk*d.width, 8) // an MMA has eight columns at least
-			score.check(t, "decode scores", ws[0], float64(dot*padded), 0)
-			partial.check(t, "decode top-k", ws[1], 0, 0)
-			merge.check(t, "top-k merge", ws[2], 0, 0)
-			attend.check(t, "decode attention", ws[3], float64(2*dot*max(16, h.hq/h.hk)), 0)
-			combine.check(t, "attention merge", ws[4], 0, 0)
+			score.check(t, "decode scores", ws[0], 0)
+			partial.check(t, "decode top-k", ws[1], 0)
+			merge.check(t, "top-k merge", ws[2], 0)
+			attend.check(t, "decode attention", ws[3], 0)
+			combine.check(t, "attention merge", ws[4], 0)
 		}
 		for _, prompts := range [][]kernel.ReqShape{
 			{{Scheduled: 8192}}, {{Scheduled: 1024}, {Scheduled: 900}, {Scheduled: 77}}, {{Scheduled: 8192, Computed: 8192}}, {{Scheduled: 16384}},
@@ -161,9 +166,9 @@ func TestTritonBlockSparseLaunchesDoWhatTheProgramsLoop(t *testing.T) {
 					}
 				}
 			}
-			score.check(t, "prefill scores", ws[0], 64*dot, 0.02)
-			topk.check(t, "prefill top-k", ws[1], 0, 0)
-			attend.check(t, "prefill attention", ws[2], 2*16*dot, 0.02)
+			score.check(t, "prefill scores", ws[0], 0.02)
+			topk.check(t, "prefill top-k", ws[1], 0)
+			attend.check(t, "prefill attention", ws[2], 0.02)
 		}
 	}
 }
@@ -174,13 +179,13 @@ func TestTritonBlockSparseLaunchesDoWhatTheProgramsLoop(t *testing.T) {
 func TestTritonBlockSparseLaunchesWaitForTheLongestCTA(t *testing.T) {
 	o, l := m3Entry(t, 16, 1, 0, nil)
 	long := kernel.ReqShape{Scheduled: 1, Computed: 200000}
-	path := func(w motif.Work) float64 { return math.Ceil(w.Units/(hopperSMs*w.Occ)) * w.CC * w.Skew }
+	path := func(w launch) float64 { return math.Ceil(w.Units/(hopperSMs*w.Occ)) * (w.Clocks + w.Tail) }
 	for _, short := range []int{1, 20, 100} {
 		alone := launches(t, o, l, &op.Shape{Prefill: []kernel.ReqShape{long}})
 		both := launches(t, o, l, &op.Shape{Prefill: []kernel.ReqShape{long, {Scheduled: short}}})
 		for i := range both {
 			if a, b := path(alone[i]), path(both[i]); b < a*0.999 { // the steps of a launch are summed to within one
-				t.Errorf("beside %d short tokens, launch %d: a path of %g operations, the long token's alone %g", short, i, b, a)
+				t.Errorf("beside %d short tokens, launch %d: a path of %g clocks, the long token's alone %g", short, i, b, a)
 			}
 		}
 	}
@@ -260,12 +265,24 @@ func TestTritonBlockSparseKeysTellStepsApart(t *testing.T) {
 // THEN it is refused, not priced as another's.
 func TestTritonBlockSparseRefusesWhatWasNotRead(t *testing.T) {
 	for name, change := range map[string]func(*plan.PrimitiveShape){
-		"an fp8 cache": func(s *plan.PrimitiveShape) { s.Dtype = plan.DtypeFP8 }, "an fp8 index": func(s *plan.PrimitiveShape) { s.K = 128 },
-		"head dim 64": func(s *plan.PrimitiveShape) { s.HeadDim, s.K = 64, 128 }, "8 blocks": func(s *plan.PrimitiveShape) { s.Window = 8 },
+		"an fp8 cache": func(s *plan.PrimitiveShape) { s.Dtype = plan.DtypeFP8 },
+		"head dim 64":  func(s *plan.PrimitiveShape) { s.HeadDim, s.K = 64, 128 }, "8 blocks": func(s *plan.PrimitiveShape) { s.Window = 8 },
 	} {
 		o, l := m3Entry(t, 16, 1, 0, change)
-		if _, err := o.Context(l, listed(1, 512, 0), nil); err == nil {
+		if _, err := o.Context(l, &op.Shape{Prefill: []kernel.ReqShape{{Scheduled: 512}}}, nil); err == nil {
 			t.Errorf("%s: lowered", name)
+		}
+	}
+}
+
+// GIVEN a rank of a data-parallel group with nothing to run, on any head sizes
+// WHEN the group's step is lowered
+// THEN the rank launches no kernel, and the lowering does not fail.
+func TestTritonBlockSparseIdleRankLaunchesNothing(t *testing.T) {
+	for _, h := range [][2]int{{8, 1}, {16, 4}, {64, 4}} {
+		o, l := m3Entry(t, h[0], h[1], 0, nil)
+		if ws := launches(t, o, l, &op.Shape{}); len(ws) != 0 {
+			t.Errorf("%d query and %d key heads: %d launches", h[0], h[1], len(ws))
 		}
 	}
 }

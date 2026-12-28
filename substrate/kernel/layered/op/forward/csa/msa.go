@@ -58,37 +58,68 @@ func blockSparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op
 	if l.Shape.M == shapeflag.TritonBlocks {
 		return blockTriton(o, l, s, r, g, dst)
 	}
-	form := uint32(0)
-	if l.Shape.M == shapeflag.ScoreBuffer {
-		form = mcsa.FlagScoreBuffer
+	variant := l.Shape.M &^ (shapeflag.TritonDecode | shapeflag.FillsBuffer)
+	run := func(dst []op.Problem, k facts.KernelID, p motif.Shape) []op.Problem {
+		if p.M == 0 { // a rank without rows beside busy ones
+			return dst
+		}
+		p.N, p.Flags = hk, g
+		return append(dst, tagged(r, dispatch.ProblemAttention, k, p))
 	}
-	run := func(k facts.KernelID, p motif.Shape) {
-		p.N, p.Flags = hk, g|form
-		dst = append(dst, tagged(r, dispatch.ProblemAttention, k, p))
+	var triton tritonBlocks // what the engine runs in Triton: the decode rows' attention, and unless one buffer holds every row's scores, theirs and every row's top-k
+	inTriton := l.Shape.M&shapeflag.TritonDecode != 0
+	if inTriton {
+		var err error
+		if triton, err = newTritonBlocks(o, l, r, g); err != nil {
+			return dst, err
+		}
 	}
+	chunked := inTriton && variant != shapeflag.ScoreBuffer
 	bd := rows // the decode kernels give each row a program of its own; a request's rows share its cached keys
-	if bd > 0 {
-		run(mcsa.KernelBlockScoreDecode, motif.Shape{M: bd, K: ctx * rows / reqs, Batch: ctx * key})
+	if bd > 0 && chunked {
+		dst = triton.score(dst, reqs, rows, ctx)
+	} else if bd > 0 {
+		dst = run(dst, mcsa.KernelBlockScoreDecode, motif.Shape{M: bd, Batch: ctx * key})
 	}
 	if packed(l) && sp.Tokens > 0 { // the prefill's score kernel reads FP8: every cached index key is unpacked first
 		dst = append(dst, ew(r, sp.Rows*d, sp.Rows*key, sp.Rows*d, unpackOps, 0, g))
 	}
 	if sp.Tokens > 0 {
-		if l.Shape.M == shapeflag.TritonScore {
+		if variant == shapeflag.TritonScore {
 			dst = append(dst, tritonScore(s, &sp, r, g, hk, key))
 		} else {
-			run(mcsa.KernelBlockScore, motif.Shape{M: sp.Tokens, K: sp.Pairs})
+			dst = run(dst, mcsa.KernelBlockScore, motif.Shape{M: sp.Tokens, K: sp.Pairs, Batch: sp.Rows * key, Wide: [3]int64{sp.Longest}})
 		}
 	}
-	run(mcsa.KernelBlockTopK, motif.Shape{M: bd, K: sp.Tokens})
-	if bd > 0 {
-		mean := (ctx + reqs - 1) / reqs
-		run(mcsa.KernelBlockAttendDecode, motif.Shape{M: bd, Groups: hq, K: mcsa.Bits(div(min((mean+keyBlock-1)/keyBlock, top)*keyBlock, 1)),
-			Batch: min(ctx, bd*top*keyBlock) * kv})
+	switch {
+	case !chunked:
+		long := sp.Long
+		if bd > 0 && ctx/reqs > top*keyBlock {
+			long += bd
+		}
+		var fills int64
+		if l.Shape.M&shapeflag.FillsBuffer != 0 {
+			fills = 1
+		}
+		dst = run(dst, mcsa.KernelBlockTopK, motif.Shape{M: bd + sp.Tokens, K: long, Wide: [3]int64{fills}})
+	default:
+		if bd > 0 {
+			dst = triton.choose(dst, reqs, rows, ctx)
+		}
+		if sp.Tokens > 0 {
+			dst = triton.selectPrefill(dst, &sp)
+		}
+	}
+	if bd > 0 && inTriton {
+		dst = triton.attend(dst, reqs, rows, ctx)
+	} else if bd > 0 {
+		dst = run(dst, mcsa.KernelBlockAttendDecode, motif.Shape{M: bd, K: min(decodeBlocks(ctx, reqs), top), Batch: min(ctx, bd*top*keyBlock) * kv})
 	}
 	if sp.Tokens > 0 {
-		run(mcsa.KernelBlockLists, motif.Shape{M: lists})
-		run(mcsa.KernelBlockAttend, motif.Shape{M: sp.Tokens, Groups: hq, K: sp.Read})
+		read := sp.Long*top + blocksIn(sp.Read-sp.Long*top*keyBlock, sp.Tokens-sp.Long, keyBlock)
+		dst = run(dst, mcsa.KernelBlockLists, motif.Shape{M: sp.Tokens})
+		dst = run(dst, mcsa.KernelBlockAttend, motif.Shape{M: sp.Tokens, Groups: hq, K: read, Batch: min(sp.Rows, sp.Read) * kv,
+			Wide: [3]int64{blocksIn(sp.Rows, lists, keyBlock), cdiv(sp.Tokens, lists)}})
 	}
 	return dst, nil
 }
@@ -132,15 +163,11 @@ const halfWord = 32
 // blockSparseKey: what blockRows gives, and for the Triton kernels every span and the query tiles.
 func blockSparseKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
 	reqs, rows, ctx, sp, lists := blockRows(s, int64(l.Shape.Window))
-	if l.Shape.M == shapeflag.TritonBlocks || l.Shape.M == shapeflag.TritonScore {
+	if v := l.Shape.M &^ shapeflag.FillsBuffer; v != shapeflag.LibraryBlocks && v != shapeflag.ScoreBuffer && v != shapeflag.ScoreBuffer|shapeflag.TritonDecode {
 		tiles, scored := queryTiles(s)
 		return op.ContextKey{reqs<<halfWord | rows, ctx, sp.Tokens, sp.Pairs, sp.Read, sp.Long, sp.Longest, sp.Rows, tiles<<halfWord | lists, scored}, true
 	}
-	k := op.ContextKey{reqs, rows, ctx, sp.Tokens, sp.Pairs, sp.Read, lists}
-	if packed(l) {
-		k[7] = sp.Rows
-	}
-	return k, true
+	return op.ContextKey{reqs, rows, ctx, sp.Tokens, sp.Pairs, sp.Read, sp.Long, sp.Longest, sp.Rows, lists}, true
 }
 
 func init() {

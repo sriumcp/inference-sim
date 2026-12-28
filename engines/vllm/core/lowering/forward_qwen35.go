@@ -93,8 +93,6 @@ type qwen35 struct {
 	// block is the mamba block size under prefix caching (0: off).
 	block int
 	n     int // the stack's layers
-	// join is set after an FFN whose auxiliary stream the next default-stream launch waits for.
-	join bool
 }
 
 // qwen35Layer is the layerFunc for Qwen3.5 (forward.go): it reads the graph's quantization and the
@@ -168,10 +166,8 @@ func (q *qwen35) layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	partialFFN := !q.ep
 	if i > 0 && q.ep && f.tp > 1 {
 		f.entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: f.H}, true, false)
-		q.joined()
 	}
 	q.norm(i, i > 0 && partialFFN)
-	q.joined()
 	host := plan.HostCount{}
 	var err error
 	if rec != nil {
@@ -214,10 +210,8 @@ func (q *qwen35) layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		f.finalNorm = func(last int) {
 			if q.ep && f.tp > 1 {
 				f.entry(last, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: f.H}, true, false)
-				q.joined()
 			}
 			q.norm(last, partialFFN)
-			q.joined()
 		}
 	}
 	return nil
@@ -366,7 +360,7 @@ func (q *qwen35) moeFFN(i int, kind *model.LayerKind) error {
 	}
 	f.entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: f.H, Format: bf16Format}, false, false)
 	f.join()
-	f.entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: f.H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format,
+	f.entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: f.H, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: format,
 		Heads: heads, KVHeads: f.ep, HeadDim: actQuant}, false, false)
 	is := sgu.N / 2 / f.tp
 	r, s := q.linear(2*is, f.H, sgu.WeightDType)
@@ -382,14 +376,6 @@ func (q *qwen35) moeFFN(i int, kind *model.LayerKind) error {
 	// sigmoid(shared_expert_gate) times the shared output.
 	f.entry(i, plan.RoleTokenStream, rowTritonEW, plan.PrimitiveShape{N: f.H, K: f.H*2 + 4, M: f.H * 2, Heads: 4, KVHeads: 1}, false, false)
 	f.lane(1, qwen35SharedMax)
-	q.join = true
+	f.addShared(i, f.H, rowInductor, 1)
 	return nil
-}
-
-// joined marks the entry just emitted as the join after an FFN's auxiliary stream (once).
-func (q *qwen35) joined() {
-	if q.join {
-		q.f.join()
-		q.join = false
-	}
 }

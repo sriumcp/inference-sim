@@ -247,13 +247,13 @@ func (f *museSparkForward) layer(i int, kind *model.LayerKind) error {
 	f.split(func() { f.stream(i, L, L*bf16Bytes, stored, fp4QuantOps) })
 	f.opens = true
 	decode, prefill := plan.StepWhen{NoPrompt: f.sharded}, plan.StepWhen{Prompt: true}
-	shape := plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: L, Heads: f.mode, KVHeads: f.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format}
+	shape := plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: L, Heads: f.mode | shapeflag.QuantizedApart, KVHeads: f.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: format}
 	f.entry(i, plan.RoleExperts, rowTRTExperts, shape, false).When = decode
 	f.entry(i, plan.RoleAllReduce, f.arRow, plan.PrimitiveShape{N: L}, true).When = decode // before the norm: the ranks hold different experts
 	if f.sharded {
 		on := func(l *plan.LoweredLayer) { l.When, l.Ranks = prefill, f.tp }
 		on(f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: L, M: ex.TopK, Format: format}, true))
-		shape.Heads = shapeflag.SeparateSelection // DeepGEMM's MegaMoE, which FlashInfer does not tune
+		shape.Heads = shapeflag.SeparateSelection | shapeflag.QuantizedApart // DeepGEMM's MegaMoE, which FlashInfer does not tune
 		on(f.entry(i, plan.RoleExperts, rowTRTExperts, shape, false))
 		on(f.entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: L}, true))
 	}

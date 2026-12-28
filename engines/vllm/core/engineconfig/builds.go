@@ -29,6 +29,16 @@ type Build struct {
 type Runs struct {
 	// AllReduceApart: a residual all-reduce is vLLM's own and the RMS norm a launch after it, not FlashInfer's one call.
 	AllReduceApart bool
+	// PadsExperts: vLLM pads the hidden states to FlashInfer's experts itself, a launch before them, and their all-reduce carries the
+	// padded width, which a slice keeps apart from the RMS norm after it (fused_moe/layer.py forward_native; v0.19.0 pads in the
+	// quantizer, quantization/mxfp4.py skip_forward_padding, and v0.20.2 returns the model's width).
+	PadsExperts bool
+	// ClonesReduced: FlashInfer's fused all-reduce follows a launch that clones its input, which vLLM left functional before v0.13.0
+	// (compilation/fix_functionalization.py; #29631).
+	ClonesReduced bool
+	// AttentionQuantizes: the launch fuses the fp8 quantization of the attention's output into FlashInfer's kernel
+	// (pass_config.enable_attn_fusion, compilation/fusion_attn.py).
+	AttentionQuantizes bool
 	// QKNormApart: MiniMax-M2's q/k norm is two Inductor kernels around vLLM's all-reduce, not the Lamport kernel.
 	QKNormApart bool
 	// LinearGate: above LinearGateRows tokens an fp32 gate is a full fp32 GEMM (F.linear), not the bf16x3 kernel.
@@ -38,16 +48,39 @@ type Runs struct {
 	PacksExpertsInTorch bool
 	// CutlassExperts: MiniMax-M2's experts default to FlashInfer's CUTLASS kernel, not Triton's.
 	CutlassExperts bool
-	// CutlassLinears: the NVFP4 and MXFP8 linears run FlashInfer's CUTLASS GEMM, not its CuTe DSL one.
-	CutlassLinears bool
-	// TritonKernels36 is the triton_kernels v3.6.0 of the OAI experts, in place of v3.5.1; RoutesTwice adds the routing data
-	// that v0.20 and v0.21 make a second time.
-	TritonKernels36, RoutesTwice bool
-	// UntunedStepRate: FlashInfer's tuned expert configurations run no faster than its default one.
-	UntunedStepRate bool
+	// FlashInfer is the release whose NVFP4 and MXFP8 linears a build runs, by the names of ficutedsl.BuildOf: cutlassLinears up to
+	// v0.23, which ran its CUTLASS GEMM, and the versions that chose their tiles by an older rule after that.
+	FlashInfer string
+	// SerialDeepGEMM: DeepGEMM's kernels and the quantizer before them are no dependent launches; v0.24.0 makes them so
+	// (utils/deep_gemm.py _apply_pdl, per_token_group_quant.cu).
+	SerialDeepGEMM bool
+	// SerialBlockQuantizer: nor is the block-FP8 quantizer that writes fp32 scales, as Hopper's DeepGEMM reads them; v0.26.0 makes it so.
+	SerialBlockQuantizer bool
+	// SerialHyperConn: nor are the hyper-connection kernels; v0.23.0 makes them so (kernels/mhc/tilelang_kernels.py ENABLE_PDL).
+	SerialHyperConn bool
+	// RoutesTwice: the OAI experts make their routing data a second time (v0.20 and v0.21).
+	RoutesTwice bool
+	// TritonKernels36: the OAI experts are triton_kernels v3.6.0's, with more routing launches and taller tiles (v0.18 to v0.21).
+	TritonKernels36 bool
+	// UntunedExperts: FlashInfer's autotuner does not run, so its default expert configuration serves.
+	UntunedExperts bool
 	// RoutesPadding: a data-parallel rank's padding rows go through the experts.
 	RoutesPadding bool
+	// CastsRoutingBias: DeepSeek's routing takes the bias in bf16 on every step (trtllm_nvfp4_moe.py, v0.20 to v0.22).
+	CastsRoutingBias bool
+	// CastsINT4Routing: FlashInfer's INT4 experts take the scores in fp32 from a bf16 gate (flashinfer_mxint4_moe.py, v0.21 and v0.22).
+	CastsINT4Routing bool
+	// RoutesApart: FlashInfer up to 0.6.7 routes DeepSeek's way in two launches (v0.19 and before).
+	RoutesApart bool
+	// NoSmallRouter: a gate of DeepSeek's width runs torch's product at every size (before gate_linear.py, v0.17.0).
+	NoSmallRouter bool
+	// EncodeWork is how many encodes of a compiled tokenizer the model's own takes per token, where the release's transformers
+	// library makes it more than the one the lowering counts; 0 is one. A micro-benchmark on one core states it.
+	EncodeWork float64
 }
+
+// cutlassLinears names FlashInfer's CUTLASS linears (ficutedsl.Cutlass).
+const cutlassLinears = "cutlass"
 
 // Named builds.
 const (
@@ -65,9 +98,21 @@ const (
 	// (vllm/config/vllm.py); from v0.23.0 the model calls it (minimax_rms_norm/rms_norm_tp.py).
 	BuildMiniMaxM2v022 = "minimax-m2-v0.22"
 	BuildMiniMaxM2v025 = "minimax-m2-v0.25"
+	// BuildMiniMaxM2v023 is BuildMiniMaxM2v025 on FlashInfer's CUTLASS linears, as v0.23 ran.
+	BuildMiniMaxM2v023 = "minimax-m2-v0.23"
+	// BuildCutlassLinears is the pin with the linears of v0.23 and before (_POSSIBLE_NVFP4_KERNELS, kernels/linear/__init__.py).
+	BuildCutlassLinears = "cutlass-linears"
+	// BuildLinears0612 to BuildLinears0615 are the pin with the NVFP4 and MXFP8 linears of the FlashInfer that v0.24.0, v0.25.0, v0.26.0
+	// and the nightlies between v0.26.0 and v0.27.0 require (requirements/cuda.txt; v0.27.0 requires 0.6.16).
+	BuildLinears0612 = "linears-flashinfer-0.6.12"
+	BuildLinears0613 = "linears-flashinfer-0.6.13"
+	BuildLinears0614 = "linears-flashinfer-0.6.14"
+	BuildLinears0615 = "linears-flashinfer-0.6.15"
+	// BuildLinears0616 is v0.27's: the pin's tile rule behind vLLM's quantizer of the releases before v0.28.0.
+	BuildLinears0616 = "linears-flashinfer-0.6.16"
 	// BuildTritonKernels36 is the pin with the gpt-oss experts of v0.18.0 to v0.19.1, and BuildTritonKernels36v021 of v0.20.0 to v0.21.0, which built triton_kernels
 	// v3.6.0 (cmake/external_projects/triton_kernels.cmake DEFAULT_TRITON_KERNELS_TAG); v0.22.0 went back to v3.5.1,
-	// the pin's. It matters where matmul_ogs runs: compute capability 9 without VLLM_MXFP4_USE_MARLIN.
+	// the pin's. Both versions compile one matmul_ogs loop; v3.6.0 routes in more launches and picks taller tiles.
 	BuildTritonKernels36     = "triton-kernels-v3.6.0"
 	BuildTritonKernels36v021 = "triton-kernels-v3.6.0-rebuild"
 	// BuildMiniMaxM3v024 is the pin with MiniMax-M3's layer of v0.24.0 (and the nightly 93d8f834 of 2026-06-30): the
@@ -84,14 +129,26 @@ const (
 	BuildMiniMaxM3June11 = "minimax-m3-0611"
 	BuildMiniMaxM3June18 = "minimax-m3-0618"
 	// BuildFlashInfer068 is the pin with FlashInfer's MXFP4 experts on compute capability 10 as v0.21.0 ran them, its start-up
-	// tuning off by default (enable_flashinfer_autotune; on in v0.20.2 and v0.22.0): their tuned configurations run no faster
-	// than the default.
+	// tuning off by default (enable_flashinfer_autotune; on in v0.20.2 and v0.22.0): the default configuration serves.
 	BuildFlashInfer068 = "flashinfer-0.6.8"
 	// BuildGptOssV016, BuildKimiK2v016 and BuildMiniMaxM2v016 are the pin with the layers of v0.16.0 and before, whose optimization levels leave
 	// fuse_allreduce_rms off (vllm/config/vllm.py OPTIMIZATION_LEVEL_02; v0.17.0 turns it on for tensor parallelism on
 	// Hopper and Blackwell): vLLM's own all-reduce, then the RMS norm. MiniMax-M2's also has BuildMiniMaxM2v022's layer.
-	BuildGptOssV016    = "gpt-oss-v0.16"
-	BuildKimiK2v016    = "kimi-k2-v0.16"
+	BuildGptOssV016 = "gpt-oss-v0.16"
+	// BuildGptOssV016Fused, BuildGptOssV012Fused, BuildLlamaV012Fused and BuildKimiK2v016Fused are those releases' layers where the launch
+	// states the fusion itself (pass_config.fuse_allreduce_rms, enable_fi_allreduce_fusion before v0.13.0).
+	BuildGptOssV016Fused = "gpt-oss-v0.16-fused"
+	BuildGptOssV012Fused = "gpt-oss-v0.12-fused"
+	BuildLlamaV012Fused  = "llama-v0.12-fused"
+	BuildKimiK2v016Fused = "kimi-k2-v0.16-fused"
+	BuildKimiK2v016      = "kimi-k2-v0.16"
+	// BuildKimiK2v022 is the pin with the transformers library v0.20.0 to v0.22.1 shipped (5.6 to 5.10), whose Python
+	// encode, which Kimi's own tokenizer falls into for vLLM's call, takes longer than that of 5.12 and after.
+	BuildKimiK2v022 = "kimi-k2-v0.22"
+	// BuildKimiK2v020 is BuildKimiK2v022 whose gate writes fp32 scores (deepseek_v2.py set_out_dtype), and BuildKimiK2v019 the
+	// releases from v0.17.0, on FlashInfer 0.6.4 to 0.6.6.
+	BuildKimiK2v020    = "kimi-k2-v0.20"
+	BuildKimiK2v019    = "kimi-k2-v0.19"
 	BuildMiniMaxM2v016 = "minimax-m2-v0.16"
 	// BuildLlamaV016 is the pin with Llama's layer of v0.16.0 and before, whose all-reduce is apart from the norm for the same reason.
 	BuildLlamaV016 = "llama-v0.16"
@@ -109,33 +166,55 @@ const (
 	// experts. vllm/envs.py has no VLLM_MOE_SKIP_PADDING before v0.25.0, leaves it off in v0.25.0 and v0.26.0, and turns it on
 	// from v0.27.0.
 	BuildDeepSeekV4v026 = "deepseek-v4-v0.26"
+	// BuildDeepSeekV4v022 is BuildDeepSeekV4v026 without the dependent launches of v0.24.0 and after, which v0.23.0 has among the
+	// hyper-connection kernels alone (BuildDeepSeekV4v023).
+	BuildDeepSeekV4v022 = "deepseek-v4-v0.22"
+	BuildDeepSeekV4v023 = "deepseek-v4-v0.23"
 )
 
 var builds = map[string]Build{
 	BuildDraftKVPool: {PR: 72024, Head: "6cec31a283237fa7de954aa80f7b370e25aa4c15",
 		Keys: []string{"draft_kv_pool", "draft_kv_pool_cache_fraction"}},
 	BuildMegaMoESP:           {PR: 71223, Head: "42df5c5d3588efcce8cd643aa311da26443c223f"},
-	BuildMiniMaxM2v022:       {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{QKNormApart: true, LinearGate: true}},
-	BuildMiniMaxM2v025:       {Head: "702f4814fe54fabff350d43cb753ae3e47c0c276", Runs: Runs{LinearGate: true, LinearGateRows: 32}},
+	BuildMiniMaxM2v022:       {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{QKNormApart: true, LinearGate: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM2v025:       {Head: "702f4814fe54fabff350d43cb753ae3e47c0c276", Runs: Runs{LinearGate: true, LinearGateRows: 32, FlashInfer: "0.6.13", SerialBlockQuantizer: true}},
+	BuildMiniMaxM2v023:       {Head: "v0.23.0", Runs: Runs{LinearGate: true, LinearGateRows: 32, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildLinears0612:         {Head: "v0.24.0", Runs: Runs{FlashInfer: "0.6.12"}},
+	BuildLinears0613:         {Head: "v0.25.0", Runs: Runs{FlashInfer: "0.6.13"}},
+	BuildLinears0614:         {Head: "v0.26.0", Runs: Runs{FlashInfer: "0.6.14"}},
+	BuildLinears0615:         {Head: "4080263bb2", Runs: Runs{FlashInfer: "0.6.15"}},
+	BuildLinears0616:         {Head: "v0.27.0", Runs: Runs{FlashInfer: "0.6.16"}},
+	BuildCutlassLinears:      {Head: "v0.23.0", Runs: Runs{FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildTritonKernels36:     {Head: "2a69949bdadf0e8942b7a1619b229cb475beef20", Runs: Runs{TritonKernels36: true}},
 	BuildTritonKernels36v021: {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{TritonKernels36: true, RoutesTwice: true}},
-	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226"},
-	BuildMiniMaxM3June11:     {Head: "454b47db8", Runs: Runs{CutlassLinears: true}},
-	BuildMiniMaxM3June18:     {Head: "8b00f4123", Runs: Runs{CutlassLinears: true}},
-	BuildGptOssV016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{AllReduceApart: true}},
-	BuildLlamaV016:           {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{AllReduceApart: true}},
-	BuildKimiK2v016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{AllReduceApart: true}},
-	BuildMiniMaxM2v016:       {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{AllReduceApart: true, QKNormApart: true, LinearGate: true, CutlassExperts: true}},
-	BuildMiniMaxM2v022QK:     {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{LinearGate: true}},
-	BuildMiniMaxM2v020:       {Head: "bc150f50299199599673614f80d12a196f377655", Runs: Runs{QKNormApart: true, LinearGate: true, PacksExpertsInTorch: true}},
-	BuildDeepSeekV4v021:      {Head: "ad7125a431e176d4161099480a66f0169609a690"},
-	BuildDeepSeekV4v020:      {Head: "88d34c6409e9fb3c7b8ca0c04756f061d2099eb1"},
-	BuildDeepSeekV4v026:      {Head: "568afb3a13806beb53bb2e6bd518269357b237c0", Runs: Runs{RoutesPadding: true}},
-	BuildFlashInfer068:       {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{UntunedStepRate: true}},
+	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226", Runs: Runs{FlashInfer: "0.6.13"}},
+	BuildMiniMaxM3June11:     {Head: "454b47db8", Runs: Runs{FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM3June18:     {Head: "8b00f4123", Runs: Runs{FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildGptOssV016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{AllReduceApart: true, PadsExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildGptOssV016Fused:     {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{PadsExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildGptOssV012Fused:     {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{PadsExperts: true, ClonesReduced: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildLlamaV016:           {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{AllReduceApart: true, FlashInfer: cutlassLinears, NoSmallRouter: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildLlamaV012Fused:      {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{ClonesReduced: true, AttentionQuantizes: true, FlashInfer: cutlassLinears, NoSmallRouter: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildKimiK2v016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{AllReduceApart: true, FlashInfer: cutlassLinears, NoSmallRouter: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildKimiK2v016Fused:     {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{FlashInfer: cutlassLinears, NoSmallRouter: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildKimiK2v022:          {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{EncodeWork: 1.8, FlashInfer: cutlassLinears, CastsRoutingBias: true, CastsINT4Routing: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildKimiK2v020:          {Head: "88d34c6409e9fb3c7b8ca0c04756f061d2099eb1", Runs: Runs{EncodeWork: 1.8, FlashInfer: cutlassLinears, CastsRoutingBias: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildKimiK2v019:          {Head: "2a69949bdadf0e8942b7a1619b229cb475beef20", Runs: Runs{FlashInfer: cutlassLinears, RoutesApart: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM2v016:       {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{AllReduceApart: true, QKNormApart: true, LinearGate: true, CutlassExperts: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM2v022QK:     {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{LinearGate: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildMiniMaxM2v020:       {Head: "bc150f50299199599673614f80d12a196f377655", Runs: Runs{QKNormApart: true, LinearGate: true, PacksExpertsInTorch: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildDeepSeekV4v021:      {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{SerialDeepGEMM: true, SerialBlockQuantizer: true, SerialHyperConn: true}},
+	BuildDeepSeekV4v020:      {Head: "88d34c6409e9fb3c7b8ca0c04756f061d2099eb1", Runs: Runs{SerialDeepGEMM: true, SerialBlockQuantizer: true, SerialHyperConn: true}},
+	BuildDeepSeekV4v026:      {Head: "568afb3a13806beb53bb2e6bd518269357b237c0", Runs: Runs{RoutesPadding: true, SerialBlockQuantizer: true}},
+	BuildDeepSeekV4v022:      {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{RoutesPadding: true, SerialDeepGEMM: true, SerialBlockQuantizer: true, SerialHyperConn: true}},
+	BuildDeepSeekV4v023:      {Head: "v0.23.0", Runs: Runs{RoutesPadding: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildFlashInfer068:       {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{UntunedExperts: true}},
 }
 
 // RunsPinMegaMoE is whether the named build launches DeepGEMM's MegaMoE as the pin does.
-func RunsPinMegaMoE(name string) bool { return name == "" || name == BuildDeepSeekV4v026 }
+func RunsPinMegaMoE(name string) bool {
+	return name == "" || name == BuildDeepSeekV4v022 || name == BuildDeepSeekV4v023 || name == BuildDeepSeekV4v026
+}
 
 // RunsOf is what the named build runs where the pin runs something else; the pin and an unknown name differ in nothing.
 func RunsOf(name string) Runs { return builds[name].Runs }

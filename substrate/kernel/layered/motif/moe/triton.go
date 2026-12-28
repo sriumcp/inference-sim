@@ -15,6 +15,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // The Triton family's kernels (KernelIDs 26-39 are this family's).
@@ -39,7 +40,13 @@ const (
 	// FlagUntuned marks a launch whose engine has no tuned config file for the device or, for TRT-LLM's experts, did not run
 	// FlashInfer's tuner.
 	FlagUntuned uint32 = 1 << 24
-	blockShift         = 16
+	// FlagPaddedToTile marks TRT-LLM experts whose engine pads the intermediate size to a work tile's rows whatever the format.
+	FlagPaddedToTile uint32 = 1 << 25
+	// FlagMegaMoE runs the experts of a data-parallel group and their exchange as DeepGEMM's one launch (MegaMoE).
+	FlagMegaMoE uint32 = 1 << 26
+	// FlagRoutesApart is FlashInfer up to 0.6.7 on DeepSeek's routing: the choice of the experts is a launch before the sort.
+	FlagRoutesApart uint32 = 1 << 27
+	blockShift             = 16
 )
 
 // BlockFlags states the weight's square scale block edge (block-FP8: 128, or the refined edge) in a shape's
@@ -108,6 +115,9 @@ func tensorCoreV2(bm, bn, bk, warps, bits int64, swaps bool) bool {
 // (SGLang's should_enable_swap_ab, fused_moe_triton_kernels.py:61-69@v0.5.11).
 const AlgoUnswapped uint8 = 1
 
+// lineBytes is a line of the L2.
+const lineBytes = 128
+
 // FusedMoE is vLLM's Triton fused_moe_kernel over block-FP8 weights (KernelFusedMoE), one launch per GEMM, not
 // persistent: cdiv(EM, BLOCK_SIZE_M) x cdiv(N, BLOCK_SIZE_N) CTAs, the blocks past the routed rows returning
 // before the k-loop. Shape: M tokens, N output features, K input features, Batch top_k, Groups experts (all on
@@ -139,7 +149,7 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 	// other ranks' experts are in no block: the grid still covers all of them (the padded size is allocated from the
 	// token-expert rows), the work and the memory traffic are the rank's own rows.
 	ep := EPOf(s.Flags)
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, Fresh: s.Fresh, L: s.Groups / ep, Busy: s.Busy}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, Growth: s.SpreadGrowth, Fresh: s.Fresh, L: s.Groups / ep, Busy: s.Busy, Balanced: BalancedRouting}
 	numel := r.Pairs()
 	own := numel
 	if ep > 1 {
@@ -220,8 +230,23 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 	}
 	w.CC = rowsMMA * float64(nTiles*bn*nk*promNum) / float64(promDen) / units
 	w.HBM, w.L2 = hbm, max(l2, hbm)
-	w.Dep = 2
 	w.Graph = motifs.Graph(&s)
+	if pass, ok := trtform.FusedBlocks[[3]int64{bm, bn, bk}]; ok && scaled && inst.Algo != AlgoUnswapped {
+		d := 0
+		if s.Flags&FlagDown != 0 {
+			d = 1
+		}
+		// Empty rows of a tile are masked out of the load (fused_moe_triton_kernels.py:543@v0.5.12), and a tile's first
+		// depth step waits for its own operands: only the later ones are fetched behind the products.
+		// The L2 serves lines: a block less than a line deep takes each row's line once a step.
+		lines := max(1, float64(lineBytes)/float64(bk*bytes))
+		reads := float64(own)*float64(nTiles*s.K*bytes) + tiles*float64(nTiles)*float64(bn*s.K*wNum)/float64(wDen)
+		w.L2 = max(reads*lines+out, hbm)
+		w.UClocks = (float64(nk)*pass.Step[d] + pass.Ends[d]) * work / units
+		w.MemSerial, w.HitsQueue, w.OwnStart = 1/float64(nk), true, true
+		return append(dst, w), nil
+	}
+	w.Dep = 2
 	// idle CTAs return before the k-loop: the per-unit serial terms are the mean over every CTA
 	w.UChain = float64(chain*nk) * work / units
 	w.UGdep = float64(nk) * work / units

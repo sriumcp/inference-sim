@@ -176,6 +176,7 @@ HostTerm.Prefill # kernelmodel: TestEachEagerHostTermFieldMovesTheLayeredPrice
 KernelImpl.Arch # kernelmodel: TestEachForwardEntryFieldMovesTheLayeredPrice
 LoweredLayer.Eager # kernelmodel: TestEachForwardEntryFieldMovesTheLayeredPrice
 LoweredLayer.EagerHost # kernelmodel: TestEachEagerHostTermFieldMovesTheLayeredPrice
+LoweredLayer.Linked # kernelmodel: TestEachForwardEntryFieldMovesTheLayeredPrice
 LoweredLayer.Join # kernelmodel: TestTheLayerStreamStructureMovesTheLayeredPrice
 LoweredLayer.DraftPart # layered: TestTheDraftPartOfAnEntryDecidesThePassThatPricesIt
 LoweredLayer.Ranks # forward: TestAnEntrySplitOverRanksPricesItsShareOfThePrompt
@@ -196,4 +197,3 @@ HostActions.Admission # kernelmodel: TestEachAdmissionCountMovesTheLayeredAdmiss
 DraftPolicy.HostAwaitsVerify # kernelmodel: TestAHostThatAwaitsTheVerifyDelaysTheNextStep
 DraftPolicy.FirstPassUncaptured # kernelmodel: TestAHostThatAwaitsTheVerifyDelaysTheNextStep
 DraftPolicy.SettlesOnDevice # kernelmodel: TestSettlingAVerifyIsChargedToTheStepsThatVerify
-HostPlan.Build # kernelmodel: TestTheStepFollowsTheLaunchTimeOfTheEngineBuild

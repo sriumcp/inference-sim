@@ -248,12 +248,13 @@ func (f *minimaxM3Forward) mlp(i int, kind *model.LayerKind) (split bool, err er
 		own(f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: f.H, M: ex.TopK, Format: nvfp4Format}, true))
 	}
 	own(f.entry(i, plan.RoleExperts, rowTRTExperts, plan.PrimitiveShape{M: ex.TopK, N: n, K: f.H, Heads: heads, KVHeads: f.ep,
-		Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: nvfp4Format}, false))
+		Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: nvfp4Format}, false))
 	if f.mega {
 		own(f.entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: f.H}, true))
 	}
 	own(f.entry(i, plan.RoleGatedMLP, rowFP4Linear, plan.PrimitiveShape{N: width, K: f.H, M: side, Format: mxfp8Format}, false))
 	f.opens = true
+	own(f.stream(i, rowAt, f.H, 2*f.H*bf16Bytes, f.H*bf16Bytes, 1))
 	return f.mega, nil
 }
 

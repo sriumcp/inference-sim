@@ -7,10 +7,12 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/ficutedsl"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/trt"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gate"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
@@ -62,6 +64,15 @@ func byKind(row string, m map[dispatch.ProblemKind]rules.Rule) rules.Rule {
 	}
 }
 
+// fewRows is the two bf16 products SGLang writes for steps of at most 16 tokens, told apart by their output: DeepSeek's small gate
+// writes fp32 (dsv3_router_gemm), the latent projection bf16 (dsv3_fused_a_gemm).
+func fewRows(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
+	if q.Desc.Shape.Out == plan.DtypeBF16 {
+		return dispatch.NewKernelChoice(facts.Instance{Kernel: gate.KernelFewRows}), nil
+	}
+	return dispatch.NewKernelChoice(facts.Instance{Kernel: gate.KernelFP32Router}), nil
+}
+
 // deepGEMM is DeepGEMM's configuration with the scales packed by SGLang's own quantization
 // (deepgemm_w8a8_block_fp8_linear_with_fallback, layers/quantization/fp8_utils.py:645-697@v0.5.12: scale_ue8m0,
 // column-major and TMA-aligned).
@@ -72,23 +83,35 @@ func deepGEMM(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error
 	}
 	i := c.Instance()
 	i.Algo |= gemm.AlgoPacked
+	if q.Row.Version != WideDeepGEMM && q.Row.Version != SerialDeepGEMM {
+		i.Algo |= gemm.AlgoLinked // SGLANG_DEEPGEMM_PDL, on by default (layers/deep_gemm_wrapper/entrypoint.py@v0.5.13)
+	}
 	return dispatch.NewKernelChoice(i), nil
 }
 
-// CutlassFP4 is the version a row states where FlashInfer's CUTLASS build ran the 4-bit linear, not its CuTe DSL one
-// (config.Release.CutlassFP4Linears).
-const CutlassFP4 = "cutlass"
-
-// fp4Linear is FlashInfer's linear over NVFP4 or MXFP8 weights, the only GEMMs its row is lowered for.
+// fp4Linear is FlashInfer's linear over NVFP4 or MXFP8 weights, the only GEMMs its row is lowered for. The row's version is the
+// FlashInfer release (config.Release.FlashInferLinears). SGLang keeps FlashInfer's tuner from MXFP8
+// (model_executor/runner/flashinfer_autotune.py FLASHINFER_AUTOTUNE_WORKAROUND_SKIPS@v0.5.19).
 func fp4Linear(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	if q.Desc.Kind != dispatch.ProblemGEMM || q.Desc.Shape.In != plan.DtypeNVFP4 && q.Desc.Shape.In != plan.DtypeFP8 {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang flashinfer gemm): only the NVFP4 and MXFP8 linears are lowered (kind %d, input %q)", q.Desc.Kind, q.Desc.Shape.In)
 	}
-	i := facts.Instance{Kernel: gemm.KernelFP4Linear}
-	if q.Row.Version == CutlassFP4 {
-		i.Algo = gemm.AlgoCUTLASS
+	b, err := ficutedsl.BuildOf(q.Row.Version)
+	if err != nil {
+		return dispatch.KernelChoice{}, err
 	}
-	return dispatch.NewKernelChoice(i), nil
+	if q.Desc.Shape.In == plan.DtypeFP8 {
+		return dispatch.NewKernelChoice(ficutedsl.Untuned(&q.Desc.Shape, b)), nil
+	}
+	if q.Desc.Shape.Flags&gemm.FlagFusedActivation != 0 {
+		// SGLang's own kernel chooses by the tokens alone (nvfp4_gemm_swiglu_nvfp4_quant.py@v0.5.16).
+		i := facts.Instance{Kernel: gemm.KernelFP4Linear, Tile: [3]uint16{128, 128, 2}, Algo: gemm.AlgoLinked}
+		if q.Desc.Shape.M > 128 {
+			i.Tile = [3]uint16{256, 128, 1}
+		}
+		return dispatch.NewKernelChoice(i), nil
+	}
+	return dispatch.NewKernelChoice(ficutedsl.Choice(&q.Desc.Shape, int64(q.Ctx.SMs), b)), nil
 }
 
 // The Blackwell configurations of SGLang's block-FP8 CUTLASS kernel (sm100_fp8_blockwise_dispatch_shape,
@@ -183,6 +206,7 @@ func Set(nccl rules.Rule) rules.Set {
 		RowJIT: byKind("jit.csrc[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemCollective:  AllReduce(false, nccl),
 			dispatch.ProblemGroupedGEMM: marlin,
+			dispatch.ProblemGEMM:        fewRows,
 			dispatch.ProblemReduction:   tagged(routing),
 			dispatch.ProblemAttention:   tagged(untagged), // MiniMax-M3's block-sparse attention, whose problems name their kernels
 			dispatch.ProblemScan:        tritonRouting(routing),

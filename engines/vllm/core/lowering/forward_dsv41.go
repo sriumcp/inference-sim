@@ -161,7 +161,7 @@ func (d *dsv41) layer(f *forwardBuilder, entry entryFunc, i int, kind *model.Lay
 
 	// The input GEMMs, those of the compressor and the indexer on streams of their own (_run_parallel_input_projections),
 	// then the fused norm of q and kv.
-	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: wqa.N, K: H, Format: fp8}, false, false)
+	entry(i, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: wqa.N, K: H, Format: fp8}, false, false)
 	f.join()
 	compressor, scorer := n("compressor_fused_wkv_wgate"), n("block_index_scores")
 	if compressor != nil {
@@ -179,7 +179,7 @@ func (d *dsv41) layer(f *forwardBuilder, entry entryFunc, i int, kind *model.Lay
 
 	// _prepare_and_attn: the query and the window's cache write beside the compressor's pooling, then the indexer's query and
 	// keys beside the compressor's cache write.
-	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: hl * hd, K: wqb.K, Format: fp8}, false, false)
+	entry(i, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: hl * hd, K: wqb.K, Format: fp8}, false, false)
 	f.join()
 	entry(i, plan.RoleTokenStream, rowLamportQK, plan.PrimitiveShape{N: hl*hd + hd, K: hl*hd*2 + hd*2, M: hp*hd*2 + record, Heads: 8}, false, false)
 	if compressor != nil {
@@ -229,7 +229,7 @@ func (d *dsv41) layer(f *forwardBuilder, entry entryFunc, i int, kind *model.Lay
 	ol, gl := woa.N/groups, groups/tp
 	entry(i, plan.RoleGroupedOProj, rowDeepGEMM, plan.PrimitiveShape{Heads: hl, HeadDim: hd, Experts: gl, N: ol}, false, false)
 	f.join()
-	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: wob.N, K: gl * ol, Format: fp8}, false, false)
+	entry(i, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: wob.N, K: gl * ol, Format: fp8}, false, false)
 	entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)
 	f.join()
 
@@ -269,7 +269,7 @@ func (d *dsv41) indexerInputs(f *forwardBuilder, entry entryFunc, i int, kind *m
 	if wq == nil {
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4.1 layer kind %q has an indexer without its query", kind.ID)
 	}
-	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: wq.N, K: wq.K, Format: fp8BlockFormat}, false, false)
+	entry(i, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: wq.N, K: wq.K, Format: fp8BlockFormat}, false, false)
 	f.join()
 	entry(i, plan.RoleIndexerQuery, rowTritonEW, plan.PrimitiveShape{Heads: scorer.NumQHeads, HeadDim: scorer.HeadDim}, false, false)
 	if wk != nil {
@@ -297,7 +297,7 @@ func (d *dsv41) engram(f *forwardBuilder, entry entryFunc, i int, kind *model.La
 		}
 	}
 	gather(rows.OutBytesPerToken, d.p.Engram.Shards)
-	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: wkv.N / f.tp, K: wkv.K, Format: fp8BlockFormat}, false, false)
+	entry(i, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: wkv.N / f.tp, K: wkv.K, Format: fp8BlockFormat}, false, false)
 	gather(wkv.N*2, f.tp)
 	streams := hc * f.H * 2
 	entry(i, plan.RoleTokenStream, rowTritonEW, plan.PrimitiveShape{N: wkv.N, K: wkv.N*2 + streams, M: streams, Heads: engramGateOps}, false, false)
@@ -437,9 +437,9 @@ func dsv41Drafter(f *forwardBuilder, p *plan.PoolPlan, g *model.Graph) error {
 	// The context: the hidden states of the target's last layers, stacked, projected and normed, then every layer's key in one
 	// projection (context_wkv_proj, on every rank whole).
 	stream(0, project.K, project.K*2, project.K*2, 0)
-	entry(0, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: project.N, K: project.K, Format: fp8BlockFormat}, false, false)
+	entry(0, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: project.N, K: project.K, Format: fp8BlockFormat}, false, false)
 	stream(0, H, 2*H, 2*H, dsv4NormOps)
-	entry(0, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: len(kinds) * att.HeadDim, K: H, Format: fp8BlockFormat}, false, false)
+	entry(0, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: len(kinds) * att.HeadDim, K: H, Format: fp8BlockFormat}, false, false)
 	for range kinds {
 		stream(0, att.HeadDim, 2*att.HeadDim, 2*att.HeadDim, dsv4NormOps)
 		stream(0, att.HeadDim, 2*att.HeadDim, record, 8)

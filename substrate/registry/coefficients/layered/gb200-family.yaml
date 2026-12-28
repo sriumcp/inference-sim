@@ -58,7 +58,7 @@ coefficients:
       role: primary
     rationale: achieved fraction of the dense TF32 tensor peak (TFlopsTF32).
 - eps_cc:
-    value: 0.6513803562191637
+    value: 0.7893858823019689
     units: dimensionless
     method: transferred
     transferred_from: hardware=b200
@@ -147,8 +147,9 @@ coefficients:
       cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
       role: primary
     rationale: achievable DRAM bandwidth of one SM (Little's-law cap).
+# Bytes an SM clock: B200's rate at 1965 MHz times 2062 MHz.
 - l2bw:
-    value: 23556134.239443704
+    value: 24718956.133197412
     units: bytes_per_us
     method: transferred
     transferred_from: hardware=b200
@@ -165,8 +166,9 @@ coefficients:
       cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
       role: primary
     rationale: L2-to-SM bandwidth, whole chip.
+# A number of SM clocks: B200's time at 1965 MHz over 2062 MHz.
 - lat:
-    value: 0.15857484876435773
+    value: 0.15111521717844953
     units: us_per_dependency
     method: transferred
     transferred_from: hardware=b200
@@ -183,8 +185,9 @@ coefficients:
       cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
       role: primary
     rationale: one dependent global-memory round trip.
+# A number of SM clocks: B200's time at 1965 MHz over 2062 MHz.
 - t_chain:
-    value: 0.11350177377145806
+    value: 0.10816245657658347
     units: us_per_dependency
     method: transferred
     transferred_from: hardware=b200
@@ -201,8 +204,9 @@ coefficients:
       cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
       role: primary
     rationale: one dependent on-chip step (shared-memory or reduction round).
+# A number of SM clocks: B200's time at 1965 MHz over 2062 MHz.
 - c_cta:
-    value: 0.7567703835713857
+    value: 0.7211706128602197
     units: us_per_wave
     method: transferred
     transferred_from: hardware=b200
@@ -238,23 +242,96 @@ coefficients:
       role: primary
     rationale: one launch replayed from a CUDA graph.
 - link_bw:
-    value: 975676.9340544835
+    value: 721800.0
     units: bytes_per_us
+    method: vendor_spec
+    fitted: false
+    plausible: [200000.0, 900000.0]
+    scope: {hardware: [gb200-nvl72]}
+    sources:
+      - {kind: publication, cite: "NCCL src/graph/topo.h at v2.30.7, SM100_NVLINK_BW 40.1 GB/s a link, times the 18 links of an NVLink 5 GPU, https://github.com/NVIDIA/nccl", role: primary}
+    rationale: >-
+      the rate at which a GPU writes to its peers over NVLink. SGLang's push all-reduce on B200 (AISimulate, comm/sglang/0.5.14) gives 705 when fitted, 2% away. The link's own 900 GB/s bounds reads.
+- t_fork:
+    value: 1.7
+    units: us_per_dependency
+    method: measured
+    fitted: true
+    plausible: [0.2, 5.0]
+    scope: {hardware: [gb200-nvl72]}
+    sources:
+      - {kind: publication, cite: "https://github.com/vllm-project/vllm/pull/62771: the smallest shared-expert branch, run beside the routed experts, still adds 0.15 ms to a decode of one request over 88 layers on 8 H200", role: primary}
+    rationale: >-
+      the wait of a layer to start a second device stream and to join it. One published timing, on H200; the other GPUs take it unchanged.
+- t_fetch:
+    value: 0.1018
+    units: us_per_dependency
+    method: measured
+    fitted: true
+    plausible: [0.02, 0.5]
+    scope: {hardware: [gb200-nvl72]}
+    sources:
+      - {kind: publication, cite: "https://github.com/sgl-project/sglang/pull/61344: 28 block-FP8 products on B300 with a cold L2 cache, fitted at 200 SM clocks", role: primary}
+      - {kind: publication, cite: "https://github.com/flashinfer-ai/flashinfer/pull/4866, /10294, /10851, /10758 and issue 6989: 32 products of other kernels, not fitted, median error 9.7% without it and 7.1% with it", role: supporting}
+    rationale: >-
+      the least time between two depth steps of a dense product whose weights come from HBM. Timed on B300; the other GPUs take it unchanged.
+- t_remote:
+    value: 1.757
+    units: us_per_hop
+    method: measured
+    fitted: true
+    plausible: [0.1, 10.0]
+    scope: {hardware: [gb200-nvl72]}
+    sources:
+      - {kind: publication, cite: "AISimulate collector tables comm/vllm/0.19.0 and 0.24.0 custom_allreduce_perf.parquet (graph rows of vLLM's custom all-reduce), https://github.com/ai-dynamo/aisimulate: B200, 2, 4 and 8 ranks, 40 rows", role: primary}
+    rationale: >-
+      a round trip to the other GPUs' memory over NVLink, every thread of a block waiting on one read. Fitted on B200 with the other two; checked on B300 and GB300 of the same source (0 to 8%), and vLLM PR 37756 (B300, 112 timings, 2, 4, 6 and 8 GPUs, 16 KiB to 128 MiB: 1 to 7%), never fitted.
+- t_local:
+    value: 0.876
+    units: us_per_dependency
+    method: measured
+    fitted: true
+    plausible: [0.1, 10.0]
+    scope: {hardware: [gb200-nvl72]}
+    sources:
+      - {kind: publication, cite: "AISimulate collector tables comm/vllm/0.19.0 and 0.24.0 custom_allreduce_perf.parquet (graph rows of vLLM's custom all-reduce), https://github.com/ai-dynamo/aisimulate: B200, 2, 4 and 8 ranks, 40 rows", role: primary}
+    rationale: >-
+      a round trip to the GPU's own memory between two of those, waited for in the same way. Fitted on B200 with the other two; checked on B300 and GB300 of the same source (0 to 8%), and vLLM PR 37756 (B300, 112 timings, 2, 4, 6 and 8 GPUs, 16 KiB to 128 MiB: 1 to 7%), never fitted.
+- t_barrier:
+    value: 1.934
+    units: us_per_hop
+    method: measured
+    fitted: true
+    plausible: [0.1, 10.0]
+    scope: {hardware: [gb200-nvl72]}
+    sources:
+      - {kind: publication, cite: "AISimulate collector tables comm/vllm/0.19.0 and 0.24.0 custom_allreduce_perf.parquet (graph rows of vLLM's custom all-reduce), https://github.com/ai-dynamo/aisimulate: B200, 2, 4 and 8 ranks, 40 rows", role: primary}
+    rationale: >-
+      the ranks' meeting at a flag each writes to every other, a block's start included. Fitted on B200 with the other two; checked on B300 and GB300 of the same source (0 to 8%), and vLLM PR 37756 (B300, 112 timings, 2, 4, 6 and 8 GPUs, 16 KiB to 128 MiB: 1 to 7%), never fitted.
+- tensor_rate:
+    value: 1660000000.0
+    units: ops_per_us
     method: transferred
     transferred_from: hardware=b200
-    transfer_rule: 'unchanged: the GB200 carries the same chip'
+    transfer_rule: 'grows as the published board power to the 0.64, the one exponent that B200 (1,000 W) and GB300 (1,400 W) give'
     fitted: false
-    plausible:
-    - 200000.0
-    - 1073244.627459932
-    scope:
-      hardware:
-      - gb200-nvl72
+    plausible: [500000000.0, 2500000000.0]
+    scope: {hardware: [gb200-nvl72]}
     sources:
-    - kind: measured_case
-      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
-      role: primary
-    rationale: NVLink (via NVSwitch) bandwidth per GPU, busiest direction.
+      - {kind: publication, cite: "AISimulate collector tables gemm/sglang/0.5.14, 0.5.21 and gemm/vllm/0.25.0, 0.30.0, 16-bit dense products, https://github.com/ai-dynamo/aisimulate", role: primary}
+    rationale: >-
+      the 16-bit tensor operations a microsecond the GPU keeps up within its power limit. Long products of every format and library run 1.1 to 1.25 times as fast on the GPUs with a higher limit, where short ones differ by the clock alone. An 8-bit operation counts half, a 4-bit one a quarter. Script: substrate/registry/experiments/invariance/theta/family_bw/fit/power.py. Published board power: B200 1,000 W, GB200 1,200 W, GB300 1,400 W (NVIDIA k8s-test-infra profiles), HGX B300 1,100 W (Supermicro HGX B300 data sheet).
+- t_fence:
+    value: 2.82
+    units: us_per_hop
+    method: measured
+    fitted: true
+    plausible: [0.1, 10.0]
+    scope: {hardware: [gb200-nvl72]}
+    sources:
+      - {kind: publication, cite: "AISimulate collector tables comm/sglang/0.5.9 and 0.5.10 custom_allreduce_perf.parquet (graph rows under 8 MB), https://github.com/ai-dynamo/aisimulate: B200, 2 and 4 ranks", role: primary}
+    rationale: >-
+      the wait of a system-scope fence between the two stages of a pull all-reduce, a peer GPU. Checked on 8 ranks, which it was not fitted on.
 - link_alpha:
     value: 1.618824355872879
     units: us_per_hop
@@ -483,8 +560,48 @@ coefficients:
       cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
       role: primary
     rationale: one tensor-metadata or view binding on the host (plan.HostCount.Views), apart from an operation's dispatch (t_pyop).
+- t_issue:
+    value: 101.9
+    units: us_per_launch
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the same Python path; no Grace measurement of this cost is public'
+    fitted: false
+    plausible:
+    - 30.0
+    - 500.0
+    scope:
+      hardware:
+      - gb200-nvl72
+      host_cpu:
+      - grace
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: 'host time to issue one kernel of a forward with no CUDA graph (b200-family.yaml)'
+- t_eager_multimodal:
+    value: 107100.0
+    units: us_per_request
+    method: transferred
+    transferred_from: hardware=b200
+    transfer_rule: 'unchanged: the same Python path; no Grace measurement of this cost is public'
+    fitted: false
+    plausible:
+    - 10000.0
+    - 300000.0
+    scope:
+      hardware:
+      - gb200-nvl72
+      host_cpu:
+      - grace
+    sources:
+    - kind: measured_case
+      cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
+      role: primary
+    rationale: 'host time before a multimodal model''s uncaptured prefill issues its first kernel (b200-family.yaml)'
 - t_unrecorded:
-    value: 52.4
+    value: 55.0
     units: us_per_host_op
     method: transferred
     transferred_from: hardware=b200

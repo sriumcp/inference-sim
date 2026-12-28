@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -391,18 +392,57 @@ func ThetaWithout(t testing.TB, term string) []*coefficient.Set {
 	return out
 }
 
+// ThetaWith is Theta with term added, in the units and scope of like, at value in like's registry units.
+func ThetaWith(t testing.TB, like, term string, value float64) []*coefficient.Set {
+	t.Helper()
+	sets, added := append([]*coefficient.Set(nil), Theta(t)...), false
+	for i, s := range sets {
+		for _, e := range s.Coefficients {
+			if e.Name == like {
+				c := *s
+				e.Name, e.Value, e.Plausible = term, value, nil
+				c.Coefficients = append(append([]coefficient.Entry(nil), s.Coefficients...), e)
+				sets[i], added = &c, true
+				break
+			}
+		}
+	}
+	if !added {
+		t.Fatalf("no set states %s", like)
+	}
+	return sets
+}
+
+// round3Record is the round-3 θ's file, with the all-reduce's waits, which it predates and a multi-GPU deployment needs, as
+// h200-r12m states them. reg is the checkout's registry directory.
+func round3Record(t testing.TB, reg string) []byte {
+	t.Helper()
+	record, err := os.ReadFile(filepath.Join(reg, "experiments", "invariance", "theta", "r11a-record", "coefficients", "layered", "h200-r11a.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, err := os.ReadFile(filepath.Join(reg, "coefficients", "layered", "h200-r12m.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	terms := strings.Split(string(now), "\n  - ")
+	for _, name := range []string{"t_fence", "t_remote", "t_local", "t_barrier"} {
+		i := slices.IndexFunc(terms, func(term string) bool { return strings.HasPrefix(term, name+":") })
+		if i < 0 {
+			t.Fatalf("h200-r12m states no %s", name)
+		}
+		record = append(record, ("  - " + strings.TrimRight(terms[i], "\n") + "\n")...)
+	}
+	return record
+}
+
 // ThetaR11a is the round-3 θ of record (h200-r11a), which h200-r12m replaced in the embedded
 // registry (PREREG3 amendment M, eps_mma2 alone refit): the θ a differential test against a
 // round-3 reference prices at. It is read from its record in the experiments tree.
 func ThetaR11a(t testing.TB) []*coefficient.Set {
 	t.Helper()
 	_, here, _, _ := runtime.Caller(0)
-	p := filepath.Join(filepath.Dir(here), "..", "..", "..", "registry", "experiments", "invariance", "theta",
-		"r11a-record", "coefficients", "layered", "h200-r11a.yaml")
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := round3Record(t, filepath.Join(filepath.Dir(here), "..", "..", "..", "registry"))
 	r, problems := dataset.CheckRegistry(map[string][]byte{"coefficients/layered/h200-r11a.yaml": raw})
 	if len(problems) != 0 || r.Layered["h200-r11a"] == nil {
 		t.Fatalf("the r11a record: %v", problems)
@@ -427,8 +467,13 @@ func Round3Registry(t testing.TB) string {
 			copyFile(t, f, filepath.Join(dst, filepath.Dir(pat), filepath.Base(f)))
 		}
 	}
-	copyFile(t, filepath.Join(reg, "experiments", "invariance", "theta", "r11a-record", "coefficients", "layered", "h200-r11a.yaml"),
-		filepath.Join(dst, "coefficients", "layered", "h200-r11a.yaml"))
+	record := round3Record(t, reg)
+	if err := os.MkdirAll(filepath.Join(dst, "coefficients", "layered"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dst, "coefficients", "layered", "h200-r11a.yaml"), record, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	return dst
 }
 

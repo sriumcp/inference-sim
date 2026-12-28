@@ -11,6 +11,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
@@ -18,40 +19,47 @@ import (
 // enable_flashinfer_autotune at optimization levels 1 to 3, v1 warmup/kernel_warmup.py flashinfer_autotune), so a
 // step runs the configuration that timed fastest, not FlashInfer's default. Off is the untuned default, which
 // the public kernel rows measure.
-// It holds for MXFP4 weights alone. With FP8 weights the opened B200 runs of MiniMax-M2.5 need a prefill at least as
+// It holds for 4-bit weights, whose launcher takes its candidates from the same rule (FP4BlockScaleLauncher). With FP8 weights the opened B200 runs of MiniMax-M2.5 need a prefill at least as
 // slow as the default configuration's rows (PREREG4 amendment Z), so no tuned configuration is assumed there.
 var TRTAutotuned = true
 
-// trtTiles is the token rows of the generated kernels' work tiles
-// (csrc/trtllm_fused_moe_kernel_launcher.cu:2023 mSupportedTileNums, flashinfer v0.7.6.post1).
-var trtTiles = [...]int64{8, 16, 32, 64, 128}
-
 // TRTTile is selectDefaultTileN (csrc/trtllm_fused_moe_kernel_launcher.cu:1091-1165, flashinfer v0.7.6.post1),
 // which runs when the autotuner has not run: the smallest tile that covers the mean rows per local expert (the
-// largest if none does), then one tile below it where there is one.
-func TRTTile(tokens, topK, localExperts int64) int64 {
-	i := trtCover(tokens, topK, localExperts)
-	return trtTiles[max(i-1, 0)]
+// largest if none does), then one tile below it where there is one. Largest is the token rows of the format's largest tile.
+func TRTTile(tokens, topK, localExperts, largest int64) int64 {
+	return trtRows(max(trtCover(tokens, topK, localExperts, largest)-1, 0))
 }
 
-// trtCandidates is computeSelectedTileN, the tiles the autotuner times: the covering tile, two above, two below.
-func trtCandidates(tokens, topK, localExperts int64) []int64 {
-	i := trtCover(tokens, topK, localExperts)
-	return trtTiles[max(i-2, 0):min(i+3, len(trtTiles))]
+// trtCandidates is computeSelectedTileN, the range of tiles the autotuner times: the covering tile, two above, two below.
+// It leaves out the tiles whose kernels are not counted, above trtform.ExpertRows.
+func trtCandidates(tokens, topK, localExperts, largest int64) (lo, hi int) {
+	i, n := trtCover(tokens, topK, localExperts, largest), len(trtform.ExpertRows)
+	for n > 1 && trtRows(n-1) > largest {
+		n--
+	}
+	hi = min(i+3, n)
+	return min(max(i-2, 0), hi-1), hi
 }
 
-// trtCover is the index of the smallest tile that covers the mean rows per local expert, else the largest.
-func trtCover(tokens, topK, localExperts int64) int {
+// trtCover is the index of the smallest tile that covers the mean rows per local expert, else the largest. Each tile of the
+// launcher's lists is twice the one before it.
+func trtCover(tokens, topK, localExperts, largest int64) int {
 	i := 0
-	for i < len(trtTiles)-1 && trtTiles[i]*localExperts < tokens*topK {
+	for trtRows(i) < largest && trtRows(i)*localExperts < tokens*topK {
 		i++
 	}
 	return i
 }
 
-// Experts is the experts row's rule.
+// trtRows is the token rows of the i-th tile.
+func trtRows(i int) int64 { return trtform.ExpertRows[0] << i }
+
+// Experts is the experts row's rule. The quantizer the engine launches ahead of the call is a streaming kernel.
 func Experts(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
-	s := &q.Desc.Shape
+	s := q.Desc.Shape
+	if q.Desc.Kind == dispatch.ProblemElementwise {
+		return dispatch.NewKernelChoice(facts.Instance{Kernel: motifs.KernelStream}), nil
+	}
 	if q.Desc.Kind != dispatch.ProblemGroupedGEMM {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s runs no problem of kind %d", q.Row, q.Desc.Kind)
 	}
@@ -59,16 +67,21 @@ func Experts(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	if local <= 0 {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: no experts", q.Row)
 	}
-	if TRTAutotuned && s.In == plan.DtypeMXFP4 && s.Flags&mm.FlagUntuned == 0 {
-		m := max(s.M, 1)
-		if s.Wide[0] > 0 { // the tokens the tuner timed the step's configuration at (op/forward/experts TunedBelow)
-			m = s.Wide[0]
-		}
-		r := mm.Routing{T: m, E: s.Groups, L: local, K: s.Batch, A: s.Alike, Spread: s.Spread, Busy: s.Busy}
-		n := mm.TRTTunedTile(r, s.In, s.Out, trtform.TunerOpsPerClock, trtCandidates(m, s.Batch, local))
-		return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelTRTLLM, Algo: mm.TRTTuned,
-			Tile: [3]uint16{128, uint16(n), 256}, Split: 1}), nil
+	largest, err := mm.TRTLargest(&s)
+	if err != nil {
+		return dispatch.KernelChoice{}, err
 	}
-	return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelTRTLLM,
-		Tile: [3]uint16{128, uint16(TRTTile(max(s.M, 1), s.Batch, local)), 256}, Split: 1}), nil
+	n := TRTTile(max(s.M, 1), s.Batch, local, largest)
+	if TRTAutotuned && (s.In == plan.DtypeMXFP4 || s.In == plan.DtypeNVFP4) && s.Flags&mm.FlagUntuned == 0 {
+		if s.Wide[0] > 0 { // the tokens the tuner timed the step's configuration at (op/forward/experts TunedBelow)
+			s.M, s.Fresh = s.Wide[0], 0
+		}
+		lo, hi := trtCandidates(max(s.M, 1), s.Batch, local, largest)
+		i, err := mm.TRTTile(&s, int(q.Ctx.SMs), lo, hi)
+		if err != nil {
+			return dispatch.KernelChoice{}, err
+		}
+		n = trtform.ExpertRows[i]
+	}
+	return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelTRTLLM, Tile: [3]uint16{128, uint16(n), 256}, Split: 1}), nil
 }

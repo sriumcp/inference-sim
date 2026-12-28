@@ -30,15 +30,16 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 	bd, kd := int64(s.Decodes.Count), s.Decodes.Context
 	qd := int64(s.Decodes.Count)
 	var bp, qp, kp, kpMax int64
+	kdMax := int64(s.Decodes.Longest)
 	alone := l.Shape.M == shapeflag.RowsAlone
 	for _, r := range s.Prefill {
 		n, c := int64(r.Scheduled), int64(r.Computed)
 		if alone && c > 0 {
-			bd, qd, kd = bd+n, qd+n, kd+n*(c+n)
+			bd, qd, kd, kdMax = bd+n, qd+n, kd+n*(c+n), max(kdMax, c+n)
 			continue
 		}
 		if n <= queryWidth && c > 0 {
-			bd, qd, kd = bd+1, qd+n, kd+c+n
+			bd, qd, kd, kdMax = bd+1, qd+n, kd+c+n, max(kdMax, c+n)
 			continue
 		}
 		bp, qp, kp = bp+1, qp+n, kp+c+n
@@ -49,6 +50,7 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 	if v := &s.Verifies; v.Count > 0 && alone {
 		n := int64(v.RowWidth())
 		bd, qd, kd = bd+int64(v.Count)*n, qd+int64(v.Count)*n, kd+n*v.Context
+		kdMax = max(kdMax, int64(v.Longest))
 	} else if v.Count > 0 {
 		n := int64(v.RowWidth())
 		if n <= queryWidth {
@@ -58,12 +60,12 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 		kpMax = max(kpMax, int64(v.Longest)) // Longest counts the verified rows, as c+n does
 	}
 	// The call's extents (round 3's _fa4_call): the longest group query (each group at its mean),
-	// the longest key (the decodes' mean, the prefills' longest) and the call's requests,
+	// the longest key and the call's requests,
 	// verifies stated by totals included.
 	var wide [3]int64
 	wide[0], wide[2] = 1, bd+bp
 	if bd > 0 {
-		wide[0], wide[1] = max(wide[0], mean(qd, bd)), mean(kd, bd)
+		wide[0], wide[1] = max(wide[0], mean(qd, bd)), max(mean(kd, bd), kdMax)
 	}
 	if bp > 0 {
 		wide[0], wide[1] = max(wide[0], mean(qp, bp)), max(wide[1], kpMax)

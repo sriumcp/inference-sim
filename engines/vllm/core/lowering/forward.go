@@ -7,6 +7,7 @@
 package lowering
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -16,8 +17,10 @@ import (
 	blisvllm "github.com/inference-sim/inference-sim/engines/vllm"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/vllmsettings"
-	"github.com/inference-sim/inference-sim/engines/vllm/kernels/fixed"
 )
+
+// pinnedFlashInfer is the FlashInfer release the pin requires (requirements/cuda.txt@3b3ffc97), which its CuTe DSL linears run.
+const pinnedFlashInfer = "0.7.6.post1"
 
 // forwardRow names a launch's kernel_impls row: its primitive, library and variant.
 type forwardRow struct {
@@ -87,7 +90,9 @@ var (
 	hostSyncChainPerRequest  = plan.HostCount{Frames: 29}
 	hostSyncUpdatePerRequest = plan.HostCount{Frames: 14}
 	hostPieceGlue            = plan.HostCount{Ops: 1, Frames: 10}
-	hostEagerAttention       = plan.HostCount{Ops: 20, Frames: 21}
+	// hostEagerAttention is one attention layer's split operations on FlashAttention, the cache write and the attention, counted
+	// as hostEagerAttentionXQA is (attrib/host_counts_l6.json attn.kv_cache_update, attn.forward_fa).
+	hostEagerAttention = plan.HostCount{Ops: 4, Views: 16, Frames: 38}
 	// hostEagerAttentionXQA is one attention layer's split operations on the FlashInfer backend with
 	// XQA decode (sm90, fp8 cache), read line by line at 3b3ffc97 with FlashInfer 0.7.6.post1, torch
 	// 2.14.0 and CPython 3.14 (attrib/host_counts_l6.json attn.forward_flashinfer_xqa, which lists every
@@ -119,6 +124,15 @@ var (
 //     base.py:816) cost a tenth of a boxed pass each and are not counted.
 var hostAdmission = plan.AdmissionCounts{Encode: 1, Serial: 4}
 
+// admissionWork is hostAdmission with the encodes the build's own libraries make of a token.
+func admissionWork(build engineconfig.Runs) plan.AdmissionCounts {
+	a := hostAdmission
+	if build.EncodeWork > 0 {
+		a.Encode = build.EncodeWork
+	}
+	return a
+}
+
 // lowerForward states the forward of a pool that selects the layered core. An architecture it
 // does not lower yet leaves Forward empty, and the layered core refuses the pool naming Layer 6.
 func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp, ep int, arch string, sp *SamplerPath, draft *model.Graph) error {
@@ -140,7 +154,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		if err := llamaForward(p, g); err != nil {
 			return nil // unquantized weights or a bf16 cache: not lowered yet, and the layered core refuses the pool naming Layer 6
 		}
-		layer = llamaLayer(p.Graphs)
+		layer = llamaLayer(p.Graphs, p.Cache.ElementBytes)
 	case "DeepseekV4ForCausalLM":
 		layer = dsv4Layer
 	case "DeepseekV41ForCausalLM":
@@ -165,8 +179,11 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	build := engineconfig.RunsOf(eng.VLLMBuild)
 	row := func(r forwardRow) (plan.KernelImpl, error) {
 		k, err := blisvllm.LayeredImplementation(string(r.prim), r.lib, r.variant, arch)
-		if r == rowCuteDSLLinear && build.CutlassLinears {
-			k.Version = fixed.CutlassLinear
+		if r == rowCuteDSLLinear {
+			k.Version = cmp.Or(build.FlashInfer, pinnedFlashInfer)
+		}
+		if r == rowDeepGEMM && (build.SerialDeepGEMM || build.SerialBlockQuantizer && !computeCapability10(arch)) {
+			k.Version = plan.NoDependentLaunch
 		}
 		return k, err
 	}
@@ -294,9 +311,10 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 	if !async {
 		chain, update = hostSyncChainPerRequest, hostSyncUpdatePerRequest
 	}
+	linkLaunches(p, build, arch)
 	p.HostActions = plan.HostActions{Async: async,
 		Chain: hostChain, ChainPerRequest: chain, Update: hostUpdate, UpdatePerRequest: update,
-		Pieces: pieces, PieceGlue: hostPieceGlue, EagerAttention: eagerAttention, Admission: hostAdmission}
+		Pieces: pieces, PieceGlue: hostPieceGlue, EagerAttention: eagerAttention, Admission: admissionWork(build)}
 	return nil
 }
 

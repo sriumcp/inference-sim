@@ -62,7 +62,7 @@ func committedV0(t *testing.T) []*coefficient.Set {
 	t.Helper()
 	s := clone(committed(t)[0])
 	s.Coefficients = slices.DeleteFunc(s.Coefficients, func(e coefficient.Entry) bool {
-		return slices.Contains([]string{"t_frame", "t_tok", "t_pyelem", "t_admit", "t_issue", "t_eager_multimodal", "t_settle"}, e.Name)
+		return slices.Contains([]string{"t_frame", "t_tok", "t_pyelem", "t_admit", "t_issue", "t_eager_multimodal", "t_settle", "t_fork", "t_fence", "t_remote", "t_local", "t_barrier", "t_fetch"}, e.Name)
 	})
 	return []*coefficient.Set{s}
 }
@@ -119,8 +119,14 @@ func TestCommittedThetaIsTheRound3Record(t *testing.T) {
 			t.Errorf("%s = %.17g, the record's exp(%v) = %.17g", term.Name(), got, logv, want)
 		}
 	}
-	if len(th.Origins()) != len(required)+6 {
-		t.Errorf("%d origins for %d required terms and 6 optional ones", len(th.Origins()), len(required))
+	held := 0
+	for _, term := range Terms() {
+		if th.Has(term) {
+			held++
+		}
+	}
+	if len(th.Origins()) != held {
+		t.Errorf("%d origins for the %d terms the set holds", len(th.Origins()), held)
 	}
 }
 
@@ -374,8 +380,14 @@ func TestTFrameIsOptionalAndOnlyAnOverlaySuppliesIt(t *testing.T) {
 		}
 	}
 	o0, o1 := v0.Origins(), v1.Origins()
-	if len(o1) != len(o0)+1 || o1[len(o1)-1].Name != "t_frame" || o1[len(o1)-1].Set != "h200-tframe" {
-		t.Errorf("V1's origins do not add exactly t_frame from h200-tframe: %+v", o1[len(o0):])
+	added := 0
+	for _, o := range o1 {
+		if o.Name == "t_frame" && o.Set == "h200-tframe" {
+			added++
+		}
+	}
+	if len(o1) != len(o0)+1 || added != 1 {
+		t.Errorf("V1's origins do not add exactly t_frame from h200-tframe: %+v against %+v", o1, o0)
 	}
 	// A t_frame entry is still a host term: one without a host_cpu scope is refused.
 	bad := clone(v1Set(t))

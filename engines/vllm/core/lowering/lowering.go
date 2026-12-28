@@ -736,6 +736,9 @@ func lower(in Input, eng vllmsettings.Settings, g *model.Graph, sp *model.Specul
 			return nil, fmt.Errorf("resolving the CUDA graph capture sizes: %w", err)
 		}
 		if stated {
+			if firstModelRunner(eng.VLLMBuild) && uniformDecodeWidth > 1 && strings.HasPrefix(graphMode, "FULL") {
+				capture = roundedCapture(capture, uniformDecodeWidth)
+			}
 			p.Graphs.Ceiling = units.Tokens(capture.Max)
 			p.Graphs.Buckets = capture.Sizes
 			if m := eng.MaxCUDAGraphCaptureSize; m != nil && *m != capture.Max {

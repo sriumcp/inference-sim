@@ -40,10 +40,8 @@ const (
 // (nccl@v2.28.9-1:src/graph/topo.h:20), held in 0.1 GB/s so the search compares integers.
 const (
 	nvLinks       = 18
-	linkBWDeci    = 206
 	deci          = 10
 	maxChannels   = 64 // device.h MAXCHANNELS
-	nvlsChannels  = 16 // nvls.cc NCCL_NVLS_NCHANNELS_SM90
 	nvlsChunk     = 128 << 10
 	minTraffic    = 16 << 10 // enqueue.cc scheduleCollTasksToPlan, 2.28.9 (2.29.2: 32 KiB)
 	ncclSteps     = 8
@@ -51,8 +49,27 @@ const (
 	elem          = 2             // bf16
 )
 
-// sm90Speeds is search.cc's sm90 intra-node speed array, GB/s.
-var sm90Speeds = [...]int64{60, 50, 40, 30, 24, 20, 15, 12, 11, 6, 3}
+// node is what NCCL's graph search and channel choice read from the GPU generation of a single node on an NVSwitch.
+type node struct {
+	compCap      int
+	linkBWDeci   int64   // topo.h SM90_NVLINK_BW, SM100_NVLINK_BW (one link, 0.1 GB/s)
+	speeds       []int64 // search.cc sm90SpeedArrayIntra, sm100SpeedArrayIntra (GB/s)
+	nvlsChannels int64   // nvls.cc NVLS_NCHANNELS_SM90, NVLS_NCHANNELS_SM100_NVL
+}
+
+// nodes are the Hopper and the Blackwell node (nccl@v2.30.7-1).
+var nodes = [...]node{
+	{90, 206, []int64{60, 50, 40, 30, 24, 20, 15, 12, 11, 6, 3}, 16},
+	{100, 401, []int64{90, 80, 70, 60, 50, 45, 40, 30, 24, 20, 19, 18}, 24},
+}
+
+// nodeOf is the node of GPUs of compute capability cc: 100 and 103 are Blackwell.
+func nodeOf(cc int) *node {
+	if cc >= 100 {
+		return &nodes[1]
+	}
+	return &nodes[0]
+}
 
 // buffSize and grain are per protocol (LL, LL128, Simple): DEFAULT_*_BUFFSIZE and
 // ncclProtoGrainSize.
@@ -69,9 +86,9 @@ type graphs struct {
 	ringCh, ringBW, treeCh, treeBW, nvlsCh, nvlsIntra, nvlsInter, commCh int64
 }
 
-func search(n int64) (graphs, error) {
-	L := int64(nvLinks * linkBWDeci)
-	sp := sm90Speeds[:]
+func (h *node) search(n int64) (graphs, error) {
+	L := nvLinks * h.linkBWDeci
+	sp := h.speeds
 	last := len(sp) - 1
 	// ring (search.cc ncclTopoCompute pass 1, ncclTopoDupChannels, pass 2)
 	i := 0
@@ -163,6 +180,7 @@ func ChooseAt(v string, op Op, n int, S int64, capture bool) (coll.NCCL, error) 
 type Env struct {
 	Version string
 	NVLS    bool
+	CompCap int // the GPUs' compute capability; 0 is 90. A rule fills it from the kernel's row.
 }
 
 // comm is one communicator: the graph search's channels and the tuner on them.
@@ -182,16 +200,17 @@ var comms memo.Shared[commKey, *comm]
 
 func newComm(k commKey) (*comm, error) {
 	e, n := k.e, k.n
-	g, err := search(int64(n))
+	h := nodeOf(e.CompCap)
+	g, err := h.search(int64(n))
 	if err != nil {
 		return nil, err
 	}
-	top := nccl.Topology{Version: e.Version, NNodes: 1, RanksPerNode: n, CompCap: 90,
+	top := nccl.Topology{Version: e.Version, NNodes: 1, RanksPerNode: n, CompCap: h.compCap,
 		CPUArch: nccl.CPUArchX86, CPUVendor: nccl.CPUVendorIntel, CommChannels: int(g.commCh),
 		Ring: graph(g.ringCh, g.ringBW, g.ringBW), Tree: graph(g.treeCh, g.treeBW, g.treeBW),
 		TreePattern: nccl.TreePatternBalanced, NVLSSupport: e.NVLS}
 	if e.NVLS {
-		top.NVLS, top.NVLSChannels = graph(g.nvlsCh, g.nvlsIntra, g.nvlsInter), nvlsChannels
+		top.NVLS, top.NVLSChannels = graph(g.nvlsCh, g.nvlsIntra, g.nvlsInter), int(h.nvlsChannels)
 	}
 	tuner, err := nccl.NewTuner(top)
 	if err != nil {
@@ -269,9 +288,9 @@ func ChooseIn(e Env, op Op, n int, S int64, capture bool) (coll.NCCL, error) {
 	nMax := int64(c.NChannels)
 	kindMax := g.commCh
 	if a == coll.NCCLNVLS {
-		kindMax = nvlsChannels
+		kindMax = nodeOf(e.CompCap).nvlsChannels
 		if capture {
-			nMax = nvlsRegChannels(op, g.nvlsCh)
+			nMax = nvlsRegChannels(op, e.CompCap, g.nvlsCh)
 		}
 	}
 	// scheduleCollTasksToPlan's cell split (2.28.9)
@@ -332,17 +351,20 @@ func ChooseIn(e Env, op Op, n int, S int64, capture bool) (coll.NCCL, error) {
 }
 
 // nvlsRegChannels is the channel cap a captured NVLS call gets once ncclRegisterCollNvlsBuffers
-// graph-registers its user buffers, after the algorithm is chosen: DIVUP(4*8, nHeads) for AR/AG,
-// DIVUP(5*8, nHeads) for RS on sm_90 (compCap < 100) in one node
-// (nccl@v2.28.9-1:src/transport/nvls.cc:906-917 ncclNvlsRegResourcesQuery, called from
-// src/enqueue.cc:1961; round 3 breadth/nccl_tune.py:325-334). On this node RS never reaches it:
-// at 2.28.9 RS prices the same Ring/NVLS table as AG (nccl_tune.py:172,200: no Tree, NVLS Simple
-// only) and NVLS loses to Ring for both.
-func nvlsRegChannels(op Op, heads int64) int64 {
-	if op == ReduceScatter {
-		return divup(5*8, heads)
+// graph-registers its user buffers, after the algorithm is chosen, in one node: DIVUP(factor*8, nHeads), the factor 4 for
+// all-gather, 5 for reduce-scatter and 4 for all-reduce below compute capability 100, 6 and 8 from it on
+// (nccl@v2.30.7-1:src/transport/nvls.cc:1086-1108 ncclNvlsRegResourcesQuery).
+func nvlsRegChannels(op Op, compCap int, heads int64) int64 {
+	factor := int64(4)
+	switch blackwell := compCap >= 100; {
+	case op == ReduceScatter && blackwell:
+		factor = 6
+	case op == ReduceScatter:
+		factor = 5
+	case op == AllReduce && blackwell:
+		factor = 8
 	}
-	return divup(4*8, heads)
+	return divup(factor*8, heads)
 }
 
 // chunkLoops is calc_chunking on one channel: the chunk the protocol's buffer holds, NVLS and
@@ -393,9 +415,8 @@ func chunkLoops(a, p uint8, nBytes, n, heads int64) int64 {
 }
 
 // Rule is the NCCL rule for a collective problem (coll's Shape convention): all-gather when
-// coll.FlagAllGather, reduce-scatter when coll.FlagReduceScatter (both is refused), else all-reduce; captured when motifs.FlagGraph. The graph search is the
-// sm_90 HGX node's, which also stands for an sm_100 one; a row of another architecture or a group across nodes
-// is refused.
+// coll.FlagAllGather, reduce-scatter when coll.FlagReduceScatter (both is refused), else all-reduce; captured when motifs.FlagGraph. The graph search is that of
+// the row's HGX node, sm_90 or sm_10x; a row of another architecture or a group across nodes is refused.
 func Rule(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 	return RuleAt(nccl.Version2307)(q, env)
 }
@@ -417,9 +438,11 @@ func rule(e Env, q *dispatch.Query) (dispatch.KernelChoice, error) {
 	if q.Desc.Kind != dispatch.ProblemCollective {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (ncclsel): problem kind %d is no collective", q.Desc.Kind)
 	}
-	// An sm_100 row runs the sm_90 node's channel choice as a stand-in: the HGX B200 node has the same eight-GPU NVSwitch form.
 	if !strings.HasPrefix(q.Row.Arch, "sm_90") && !strings.HasPrefix(q.Row.Arch, "sm_10") || s.Coll.CrossesNodes {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (ncclsel): only one sm_90 or sm_10x NVSwitch node is modelled (row %s, crosses nodes %v)", q.Row.Arch, s.Coll.CrossesNodes)
+	}
+	if e.CompCap = 90; strings.HasPrefix(q.Row.Arch, "sm_10") {
+		e.CompCap = 100
 	}
 	op := AllReduce
 	switch s.Flags & (coll.FlagAllGather | coll.FlagReduceScatter) {

@@ -243,7 +243,7 @@ func TestScore_GptOssRunsMarlinWhereItsReleaseHoldsNoTritonKernels(t *testing.T)
 func TestScore_MiniMaxLayerFollowsTheRunRelease(t *testing.T) {
 	for _, tc := range []struct{ model, version, want string }{
 		{"minimax-m2.5", "0.16.0", "minimax-m2-v0.16"}, {"minimax-m2.5", "0.19.0", "minimax-m2-v0.20"}, {"minimax-m2.5", "0.21.0", "minimax-m2-v0.22"}, {"minimax-m2.5", "0.22.1", "minimax-m2-v0.22"},
-		{"minimax-m2.5", "0.23.0", "minimax-m2-v0.25"}, {"minimax-m2.5", "0.25.0", "minimax-m2-v0.25"},
+		{"minimax-m2.5", "0.23.0", "minimax-m2-v0.23"}, {"minimax-m2.5", "0.25.0", "minimax-m2-v0.25"},
 		{"minimax-m2.5", "0.26.0", ""}, {"minimax-m2.5", "0.35.0", ""},
 	} {
 		c := a1Cell(nil)
@@ -318,7 +318,7 @@ func TestScore_SGLangRunsNameTheirRelease(t *testing.T) {
 func TestScore_KimiLayerFollowsTheRunRelease(t *testing.T) {
 	for _, tc := range []struct{ version, hardware, build, backend string }{
 		{"0.15.1", "b200", "kimi-k2-v0.16", "marlin"}, {"0.16.0", "b200", "kimi-k2-v0.16", "flashinfer_trtllm"}, {"0.16.0", "h200", "kimi-k2-v0.16", "marlin"},
-		{"0.17.0", "b200", "", "flashinfer_trtllm"}, {"0.23.0", "b300", "", "marlin"},
+		{"0.17.0", "b200", "kimi-k2-v0.19", "flashinfer_trtllm"}, {"0.23.0", "b300", "cutlass-linears", "marlin"}, {"0.26.0", "b300", "linears-flashinfer-0.6.14", ""},
 	} {
 		c := a1Cell(nil)
 		c.Model, c.Version, c.Hardware = "kimi-k2.5", tc.version, tc.hardware

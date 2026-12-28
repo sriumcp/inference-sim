@@ -10,6 +10,7 @@ Read as they are; no Layer-1 hardware type.
 | Field | Unit | Source (h200) |
 |---|---|---|
 | `SMCount`, `TFlopsPeak`, `TFlopsFP8`, `BwPeakTBs`, `IntraNodeBwGBps`, `ComputeCapability`, `HostCPU` | existing | existing citations |
+| `SMClockMHz` (added) | MHz | the part's published boost clock; absent, the one its FP32 peak implies |
 | `TFlopsTF32` (added) | TFLOP/s dense | H200 datasheet, 989 sparse / 2 = 494.5 (round 3's chip used 494.7) |
 | `TFlopsFP32` (added) | TFLOP/s | H200 datasheet, 67 |
 | `L2CacheMiB` (added) | MiB | Hopper tuning guide, 50 MB |
@@ -37,9 +38,16 @@ The round-3 waves form's 24 terms (breadth/launch.py THETA), seeded from
 | hardware | c_cta | us_per_wave |
 | hardware | t_launch | us_per_launch |
 | hardware | link_alpha, pcie_alpha | us_per_hop |
+| hardware, optional | t_fork, t_local, t_fetch | us_per_dependency |
+| hardware, optional | t_fence, t_remote, t_barrier | us_per_hop |
+| hardware, optional | tensor_rate (Blackwell: 16-bit tensor operations within the board's power limit) | ops_per_us |
 | fabric | net_bw (bytes_per_us), net_alpha (us_per_hop) | |
 | host_cpu | t_host (us_per_launch), t_pyop (us_per_host_op) | |
-| host_cpu, optional | t_frame (us_per_host_op; V1 overlay), t_tok (us_per_token), t_pyelem (us_per_host_op) | |
+| host_cpu, optional | t_frame, t_view, t_unrecorded, t_pyelem | us_per_host_op |
+| host_cpu, optional | t_tok (us_per_token), t_admit and t_eager_multimodal (us_per_request), t_issue (us_per_launch), t_settle (us_per_step) | |
+
+An optional term lets a set of an earlier round resolve. The core prices the work of a missing term at nothing, so each embedded GPU
+holds every term or `complete_test.go` states why it does not.
 
 `t_tok` and `t_pyelem` (exp/r4-hostlow) price a request's admission in the layered core: the plan's
 counts (`plan.HostActions.Admission`: tokenizer encodes and interpreter-held passes per prompt

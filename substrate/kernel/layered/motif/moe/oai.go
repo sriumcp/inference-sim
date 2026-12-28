@@ -30,9 +30,11 @@ const (
 	tkTopkOps     = 3 // CUDA-core operations per logit besides the k comparisons
 )
 
-// TKRouting is triton_kernels' routing (KernelTKRouting): topk over the router logits, the bitmatrix
-// column sums and sort, the ragged metadata, and the gate-scale gather. Shape: M tokens, Groups
-// experts, Batch top_k; FlagGraph. Five launches.
+// TKRouting is triton_kernels' routing (KernelTKRouting). v3.5.1 launches five kernels: topk over the router logits, the
+// bitmatrix's column sums cleared and summed, and the two that sort the tokens and lay out the ragged batch (routing.py
+// SortTokens, which also reorders the gate scales). FlagKernels36's launches eight: the sort and the ragged batch take two
+// each (tensor_details/bitmatrix.py, ragged_tensor.py) and vLLM gathers the scales itself. FlagRebuild's releases also make
+// the bitmatrix and its sort again. Shape: M tokens, Groups experts, Batch top_k; FlagGraph.
 func TKRouting(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	t, e, k := max(s.M, 1), s.Groups, s.Batch
 	if e <= 0 || k <= 0 {
@@ -42,14 +44,20 @@ func TKRouting(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	tk := t * k
 	dst = append(dst, small(motifs.Cdiv(t, tkTopkRows), tkTopkThreads, t*e*(tkTopkOps+k), 0, t*e*bf16+tk*rowBytesTopk, 1, g))
 	meta := small(motifs.Cdiv(tk, tkMetaRows), tkMetaThreads, tk*rowBytesTopk, 0, tk*rowBytesMeta+e*expertRowMeta, 2, g)
-	dst = append(dst, meta, meta, meta)
+	if !TritonMeasured { // round 3's: one launch clears and sums the columns, and the scales are gathered apart
+		return append(dst, meta, meta, meta, ew(tk, tk*idx64, tk*idx, 0, 0, g)), nil
+	}
+	dst = append(dst, meta, meta, meta, meta)
 	if s.Flags&FlagRebuild != 0 { // two casts, the cleared bitmatrix, pack_bitmatrix, the mask of absent ids and its use, then SparseMatrix
 		bits := t * motifs.Cdiv(e, tkBitsPerWord) * idx
 		dst = append(dst, ew(tk, tk*idx, tk*idx64, 0, 0, g), ew(tk, tk*idx64, tk*idx/2, 0, 0, g), ew(t, 0, bits, 0, 0, g),
 			small(motifs.Cdiv(t, tkPackRows), tkTopkThreads, tk*motifs.Cdiv(e, tkBitsPerWord), 0, tk*idx/2+bits, 1, g),
-			ew(tk, tk*idx/2, tk, 1, 0, g), ew(tk, tk*(bf16+1), tk*bf16, 1, 0, g), meta, meta, meta)
+			ew(tk, tk*idx/2, tk, 1, 0, g), ew(tk, tk*(bf16+1), tk*bf16, 1, 0, g), meta, meta, meta, meta)
 	}
-	return append(dst, ew(tk, tk*idx64, tk*idx, 0, 0, g)), nil
+	if s.Flags&FlagKernels36 != 0 {
+		dst = append(dst, meta, meta, ew(tk, tk*idx64, tk*idx, 0, 0, g))
+	}
+	return dst, nil
 }
 
 // TKReduce is the reduction of each token's k expert rows (KernelTKReduce). Shape: M tokens, N
@@ -121,7 +129,7 @@ func rowsRead(s *motif.Shape, r Routing) int64 {
 	return min(r.T, r.Pairs())
 }
 
-// TritonMeasured prices matmul_ogs by the measured form trtform.TritonExperts. Off, it is round 3's operation count with a
+// TritonMeasured prices matmul_ogs by its compiled loop's clocks (trtform.OGSBlocks). Off, it is round 3's operation count with a
 // guessed dequantisation, about twice too fast against the public rows; only the checks against round 3's frozen prices
 // turn it off.
 var TritonMeasured = true
@@ -160,8 +168,8 @@ func matmulOGSRound3(inst facts.Instance, s *motif.Shape, r Routing, g grouped, 
 // weights: one CTA per (row block, column tile) of RoutingData.n_blocks, idle blocks exiting
 // early. Shape: M tokens, N output features, K input features, Batch top_k, Groups experts, In the
 // weight type; FlagDown for w2; FlagGraph. Instance: Tile (block_m, block_n, block_k), Stages, Warps.
-// Its clocks per block are the measured form trtform.TritonExperts: the weights' expansion on the CUDA cores dominates,
-// and Triton's compiler decides its instructions.
+// Its clocks per block are the compiled loop's (trtform.OGSBlocks): the weights' expansion on the CUDA cores dominates, in
+// v3.6.0 as in v3.5.1.
 func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, k facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	bm, bn, bk := int64(inst.Tile[0]), int64(inst.Tile[1]), int64(inst.Tile[2])
 	if bm <= 0 || bn <= 0 || bk <= 0 || inst.Stages == 0 || inst.Warps == 0 {
@@ -174,7 +182,7 @@ func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, k facts.KernelF
 	if err != nil {
 		return dst, err
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, Fresh: s.Fresh}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, Growth: s.SpreadGrowth, Fresh: s.Fresh, Balanced: BalancedRouting}
 	g := grouped{tiles: r.Tiles(bm), active: r.Active(), bm: bm, rows: bm, bn: bn, n: s.N, k: s.K,
 		aRows: rowsRead(&s, r), pairs: r.Pairs(), wNum: num, wDen: den, ccNum: 0, ccDen: 1}
 	if !TritonMeasured {
@@ -186,19 +194,20 @@ func MatmulOGS(inst facts.Instance, s motif.Shape, _ motif.Load, k facts.KernelF
 	units, sms := g.work, float64(env.SMs)
 	w := motif.NewWork()
 	w.Grid, w.Units, w.Occ = units, units, 1
-	f := &trtform.TritonExperts
-	if s.Flags&FlagLibrary36 != 0 {
-		f = &trtform.TritonExperts36
+	pass, ok := trtform.OGSBlocks[bm]
+	if !ok || bk != trtform.OGSDepth || bn > trtform.OGSCols {
+		return dst, fmt.Errorf("matmul_ogs: no compiled loop counted at a tile of %d by %d by %d", bm, bn, bk)
 	}
-	w.Clocks = float64(motifs.Cdiv(s.K, bk)) * (f.Step + f.Row*float64(bm))
+	steps := float64(motifs.Cdiv(s.K, bk))
+	w.Clocks, w.Once = steps*pass.Step(), pass.Up
+	if s.Flags&FlagDown != 0 {
+		w.Once = pass.Down
+	}
 	// The expected block count is an average, so the last wave is charged by its fill.
 	w.Skew = max(units/sms, 1) / math.Ceil(max(units/sms, 1))
 	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
+	// A block's first depth step waits for its own operands: only the later ones are fetched behind the products.
+	w.MemSerial, w.HitsQueue, w.OwnStart = 1/steps, true, true
 	w.Graph = motifs.Graph(&s)
-	if f.Launch > 0 {
-		head := motif.NewWork()
-		head.Grid, head.Units, head.Occ, head.Clocks, head.Graph = 1, 1, 1, f.Launch, w.Graph
-		dst = append(dst, head)
-	}
 	return append(dst, w), nil
 }

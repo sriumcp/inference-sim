@@ -4,7 +4,8 @@
 // (Tier 2, fp32_router_gemm_dispatch), :545-591 (the dispatch: fp32_router_gemm up to a token
 // bound, else the bf16x3 router GEMM).
 
-// Package gate registers plan.RoleGateFP32: a routed MoE layer's gate over fp32 weights.
+// Package gate registers plan.RoleGateFP32: a routed MoE layer's gate over fp32 weights, or (Shape.Format) the small gate over
+// bf16 ones whose scores come out in fp32.
 //
 // Entry convention (Layer 6 emits): Shape.N the experts, Shape.K the hidden size, Shape.M the most
 // tokens the entry's kernel (fp32_router_gemm, KernelImpl) takes; above it the bf16x3 kernel runs on
@@ -52,7 +53,11 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 			return dst, err
 		}
 	}
-	s := motif.Shape{M: m, N: e, K: h, In: plan.DtypeFP32, Out: plan.DtypeFP32, Flags: flags}
+	in := plan.DtypeFP32
+	if l.Shape.Format.PayloadBits == 16 {
+		in = plan.DtypeBF16
+	}
+	s := motif.Shape{M: m, N: e, K: h, In: in, Out: plan.DtypeFP32, Flags: flags}
 	return append(dst, op.Problem{Row: row, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: s}}), nil
 }
 

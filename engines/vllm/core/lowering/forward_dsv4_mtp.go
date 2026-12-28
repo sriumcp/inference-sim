@@ -90,8 +90,8 @@ func dsv4Drafter(f *forwardBuilder, p *plan.PoolPlan, g *model.Graph) error {
 	} else {
 		stream(rowTritonEW, (hc+1)*H, 2*(hc+1)*H, 2*(hc+1)*H, dsv4NormOps, false)
 	}
-	d.entry(0, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{M: hc, N: hp.N, K: hp.K, Format: fp8BlockFormat}, false, false)
-	d.entry(0, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: ep.N, K: ep.K, Format: fp8BlockFormat}, false, false)
+	d.entry(0, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{M: hc, N: hp.N, K: hp.K, Format: fp8BlockFormat}, false, false)
+	d.entry(0, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: ep.N, K: ep.K, Format: fp8BlockFormat}, false, false)
 	stream(rowAten, hc*H, 2*(hc+1)*H, 2*hc*H, dsv4AddOps, false)
 	if err := dsv4Block(f, 0, kind, d); err != nil {
 		return err

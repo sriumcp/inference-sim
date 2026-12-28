@@ -20,12 +20,22 @@ const OwnTokens = 1
 // tuner timed powers of two of the tokens up to the entry's Window (0: no bound) and a step runs the configuration of the
 // largest it holds (flashinfer/fused_moe/core.py get_last_power_of_2_num_tokens_buckets and last_positive_power_of_2 at
 // 0.6.8.post1; from 0.6.11 the buckets are finer and a step rounds up).
+// PaddedToTile says the engine pads the intermediate size to a work tile's 128 rows whatever the format (SGLang's
+// fused_moe_triton/layer.py); without it each format has its own multiple (vLLM's fused_moe/oracle, trtform.ExpertFormat.Inter).
+// MegaMoE says DeepGEMM's MegaMoE runs the experts of the data-parallel group, with the exchange of its tokens and results.
 const (
 	SeparateSelection = 2
 	PackInTorch       = 4
 	GroupedSelection  = 8
 	Untuned           = 16
 	TunedBelow        = 32
+	PaddedToTile      = 64
+	MegaMoE           = 128
+	QuantizedApart    = 256
+	ScalesInOrder     = 512
+	CastsBias         = 1024
+	RoutesApart       = 2048
+	LinkedToQuantizer = 4096 // FlashInfer's call is a dependent launch behind the quantizer (plan.LoweredLayer.Linked)
 )
 
 // RouterGrouped is the entry's Shape.Heads for the grouped top-k router (use_grouped_topk,
@@ -33,16 +43,12 @@ const (
 // sigmoid with a correction bias (ScoringSigmoidBias).
 const RouterGrouped = 2
 
-// OAILibrary36, in the Shape.Heads of an experts entry on the OAI row, says the engine's release built triton_kernels
-// v3.6.0; 0 is v3.5.1. OAILibrary36Rebuild adds the routing data vLLM v0.20 and v0.21 make a second time.
+// OAIRebuild, in the Shape.Heads of an experts entry on the OAI row, says the engine makes the routing data a second time
+// (vLLM v0.20 and v0.21), and OAIKernels36 that its triton_kernels is v3.6.0 (v0.18 to v0.21).
 const (
-	OAILibrary36        = 1
-	OAILibrary36Rebuild = 2
+	OAIRebuild = 1 << iota
+	OAIKernels36
 )
-
-// TRTStepRate, in the Shape.Heads of an experts entry on the TRTLLM row, says the engine's release runs FlashInfer's tuned
-// configurations at the untuned rows' rate per step (moe.FlagStepRate).
-const TRTStepRate = 1
 
 // ActFP8Group is a Humming entry's Shape.HeadDim for block-FP8 activations: e4m3 in groups of 128
 // elements of a row with an fp32 scale each (W4A8, kFp8Dynamic128Sym; DeepSeek-V4's MXFP8 MoE
@@ -113,6 +119,17 @@ const MaskedVerify = 1
 // all of its request's keys (SGLang's TRT-LLM backend for a layer whose block attends itself both ways).
 const RowsAlone = 2
 
+// JoinsQuery, in a latent attention entry's Shape.Experts, says that one launch rotates, quantizes and joins a decode's query
+// (FlashInfer's mla_rope_quantize_fp8 before an fp8 cache), so that the decode has no rotary entry of its own.
+const JoinsQuery = 1
+
+// LinkedDecode is added where the decode launch is a dependent one behind the cache write.
+const LinkedDecode = 2
+
+// FusedActivation, in a gated MLP's Shape.Heads, says that its NVFP4 up product also multiplies the gates and quantizes the
+// result, which the down product takes as it is (SGLang's nvfp4_gemm_swiglu_nvfp4_quant).
+const FusedActivation = 1
+
 // Sparse attention and hyper-connection entries (DeepSeek-V4, MiniMax-M3, GLM).
 
 // What a hyper-connection entry states.
@@ -154,6 +171,22 @@ const (
 	IndexPagedTopK = 2
 	// IndexRaggedTopK: a prefill's too (topk_transform_ragged_v2), always one CTA a row.
 	IndexRaggedTopK = 4
+	// IndexPart, at IndexPartShift, is the one part of the index an entry runs, where the forward joins its streams between
+	// the parts; 0 is the whole index.
+	IndexPartShift = 3
+	IndexPart      = 7 << IndexPartShift
+)
+
+// The parts of an index, in the order they run.
+const (
+	// IndexProjections: the head weights and the projections of the query and of the key, with the key's norm.
+	IndexProjections = 1 + iota
+	// IndexRotations: the rotary embedding and the rotations of the query and of the key.
+	IndexRotations
+	// IndexStore: the query's quantization, and the key's with its cache write.
+	IndexStore
+	// IndexScores: the head weights' last scale, the scores and the top-k.
+	IndexScores
 )
 
 // OwnLaunches is the Shape.Window of an eager-host entry whose layer launches the same way in every step.
@@ -173,6 +206,15 @@ const TritonBlocks = 2
 // capability 10.0 before indexer_msa.py).
 const TritonScore = 3
 
+// TritonDecode is added to ScoreBuffer, LibraryBlocks or TritonScore where Triton kernels attend the decode rows, in chunks
+// and a merge, as every vLLM release of MiniMax-M3 does; without ScoreBuffer they score the decode's blocks and select
+// every row's as well.
+const TritonDecode = 1 << 2
+
+// FillsBuffer is added to ScoreBuffer on the layer that carries the step's fill of the buffer, which its engine makes once a
+// step for all of them.
+const FillsBuffer = 1 << 3
+
 // The variants of a selectedAttention entry (its Shape.Window) for the rows that attend pages.
 const (
 	// SelectFused: one kernel stores the new keys and values and gathers each row's selected ones, which a paged kernel reads.
@@ -189,6 +231,10 @@ const ReusedSelection = 1
 // TokenRows is the Shape.KVHeads of a sparse indexer, sparse attention or sparse metadata entry whose rows are the step's
 // new tokens, whichever request brings them.
 const TokenRows = 1
+
+// TritonCache is the Shape.M of a compressor entry and the Shape.KVHeads of a sparse attention entry whose engine compresses
+// and gathers DeepSeek-V4's KV cache with Triton kernels (vLLM up to v0.21; from v0.22 they are CuTe DSL's).
+const TritonCache = 2
 
 // Linear attention entries (Gated DeltaNet, Kimi delta attention).
 

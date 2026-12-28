@@ -23,8 +23,11 @@ func stream(name string) *rand.Rand {
 // step is a program as nested lists: stages of segments of terms.
 type step [][][]Term
 
+// fork is the wait of a second stream in these tests.
+const fork = 1.7e-6
+
 func (s step) program() *Program {
-	var p Program
+	p := Program{Fork: fork}
 	for _, st := range s {
 		for _, seg := range st {
 			for _, t := range seg {
@@ -38,20 +41,23 @@ func (s step) program() *Program {
 }
 
 // ref evaluates the rule as the package documents it, naively: per stage, max(Σ over segments of
-// max over used lanes (at least the segment's Σ SM holds when it uses more than one lane), Σ host,
-// Σ update) + Σ serial; NoOverlap the sum of every term.
+// what its lanes cost together, Σ host, Σ update) + Σ serial; NoOverlap the sum of every term. Lanes
+// cost the longest pair, slowed by the SMs both hold, at least the Σ of the holds, and a fork's wait,
+// and at most their sum.
 func ref(s step) (overlap, noOverlap float64) {
 	for _, st := range s {
 		var dev, host, upd, ser float64
 		for _, seg := range st {
-			lanes := map[uint8]float64{}
-			sm := 0.0
+			lanes, sm := map[uint8]float64{}, map[uint8]float64{}
+			all, held := 0.0, 0.0
 			for _, t := range seg {
 				noOverlap += t.Price
 				switch t.Chan {
 				case Device:
 					lanes[t.Lane] += t.Price
-					sm += t.SM
+					sm[t.Lane] += t.SM
+					all += t.Price
+					held += t.SM
 				case Host:
 					host += t.Price
 				case Update:
@@ -61,11 +67,15 @@ func ref(s step) (overlap, noOverlap float64) {
 				}
 			}
 			m := 0.0
-			for _, v := range lanes {
-				m = math.Max(m, v)
+			for i, x := range lanes {
+				for j, y := range lanes {
+					if i != j {
+						m = math.Max(m, math.Max(x, y)+sm[i]*sm[j]/math.Max(x, y))
+					}
+				}
 			}
-			if len(lanes) > 1 {
-				m = math.Max(m, sm)
+			if m = math.Min(all, math.Max(m, held)+fork); len(lanes) == 1 {
+				m = all
 			}
 			dev += m
 		}
@@ -127,14 +137,14 @@ func TestComposerIsTheDocumentedRule(t *testing.T) {
 }
 
 // GIVEN two layers whose dominant lane differs WHEN composed THEN they cost the sum of their
-// maxima, more than the max over lanes of the sums (the corrected form, DESIGN_R4 §2); and GIVEN
+// maxima and one fork's wait each, more than the max over lanes of the sums (the corrected form, DESIGN_R4 §2); and GIVEN
 // host work spread across layers WHEN the launches run ahead THEN it overlaps the whole chain
 // (max(G, H)), and WHEN they block THEN it adds (G + H).
 func TestSegmentsSumAndHostOverlapsTheStep(t *testing.T) {
 	two := step{{{{Lane: 0, Price: 3}, {Lane: 1, Price: 1}}, {{Lane: 0, Price: 1}, {Lane: 1, Price: 3}}}}
 	var c Composer
-	if o, _ := c.Seconds(two.program()); o != 6 {
-		t.Errorf("Σ max: %v, want 6 (max Σ would be 4)", o)
+	if o, _ := c.Seconds(two.program()); math.Abs(o-6-2*fork) > 1e-12 {
+		t.Errorf("Σ max: %v, want 6 and two forks (max Σ would be 4)", o)
 	}
 	async := step{{{{Price: 2}, {Chan: Host, Price: 1}}, {{Price: 2}, {Chan: Host, Price: 1.5}}}}
 	if o, _ := c.Seconds(async.program()); o != 4 {
@@ -294,14 +304,14 @@ func TestSumsComposeAsTheirTerms(t *testing.T) {
 	}
 }
 
-// GIVEN two kernels on two streams of one segment, each 10 us long WHEN each holds every SM for 8
-// of them THEN they cannot overlap past the SM time they need: the segment costs 16 us, not 10;
-// WHEN each holds half the SMs THEN they overlap fully (10 us); a single lane is its sum whatever
-// its holds; and a segment repeated n times (EndSegmentTimes) costs n times the bounded segment.
-func TestOverlappingLanesCostAtLeastTheirSMHolds(t *testing.T) {
+// GIVEN two streams of one segment, 10 us each WHEN neither holds an SM THEN the second is hidden but for the fork's
+// wait; WHEN each holds every SM THEN nothing is hidden; WHEN they hold more THEN they never cost less, and always
+// between the longer stream and the two in turn; a repeated segment costs its cost times the repeats; and a second
+// stream shorter than the wait costs no more than running it in line.
+func TestStreamsShareTheSMs(t *testing.T) {
 	var c Composer
 	cost := func(terms []Term, n float64) float64 {
-		var p Program
+		p := Program{Fork: fork}
 		for _, x := range terms {
 			if n == 1 {
 				p.Add(x)
@@ -318,22 +328,28 @@ func TestOverlappingLanesCostAtLeastTheirSMHolds(t *testing.T) {
 		o, _ := c.Seconds(&p)
 		return o
 	}
-	full := []Term{{Lane: 0, Price: 10e-6, SM: 8e-6}, {Lane: 1, Price: 10e-6, SM: 8e-6}}
-	half := []Term{{Lane: 0, Price: 10e-6, SM: 4e-6}, {Lane: 1, Price: 10e-6, SM: 4e-6}}
-	one := []Term{{Lane: 0, Price: 10e-6, SM: 8e-6}, {Lane: 0, Price: 10e-6, SM: 8e-6}}
-	for _, tc := range []struct {
-		name  string
-		terms []Term
-		n     float64
-		want  float64
-	}{
-		{"every SM held", full, 1, 16e-6},
-		{"half the SMs", half, 1, 10e-6},
-		{"one lane", one, 1, 20e-6},
-		{"every SM held, 3 layers", full, 3, 48e-6},
-	} {
-		if got := cost(tc.terms, tc.n); math.Abs(got-tc.want) > 1e-9*tc.want {
-			t.Errorf("%s: %.3g s, want %.3g", tc.name, got, tc.want)
+	at := func(price, hold float64, n float64) float64 {
+		return cost([]Term{{Lane: 0, Price: 10e-6, SM: hold * 10e-6}, {Lane: 1, Price: price, SM: hold * price}}, n)
+	}
+	near := func(a, b float64) bool { return math.Abs(a-b) <= 1e-9*b }
+	if got := at(10e-6, 0, 1); !near(got, 10e-6+fork) {
+		t.Errorf("no SM held: %.4g s, want the longer stream and the wait", got)
+	}
+	if got := at(10e-6, 1, 1); !near(got, 20e-6) {
+		t.Errorf("every SM held: %.4g s, want the two in turn", got)
+	}
+	last := 0.0
+	for hold := 0.0; hold <= 1; hold += 0.05 {
+		got := at(6e-6, hold, 1)
+		if got < last || got < 10e-6 || got > 16e-6*(1+1e-9) {
+			t.Errorf("holding %.2f of the SMs: %.4g s after %.4g", hold, got, last)
 		}
+		if three := at(6e-6, hold, 3); !near(three, 3*got) {
+			t.Errorf("three layers: %.4g s, want three times %.4g", three, got)
+		}
+		last = got
+	}
+	if got := at(1e-6, 0, 1); !near(got, 11e-6) {
+		t.Errorf("a stream shorter than the wait: %.4g s, want 11 us", got)
 	}
 }

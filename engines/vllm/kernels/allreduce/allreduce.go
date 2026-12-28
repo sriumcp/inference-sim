@@ -24,7 +24,6 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
 const mib = 1 << 20
@@ -162,15 +161,11 @@ func Rule(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
 		}
 		return choice(facts.Instance{Kernel: coll.KernelSymmAR, Algo: coll.AlgoTwoShot, Split: uint16(q.Ctx.SMs)})
 	}
-	c, err := ncclsel.Choose(ncclsel.AllReduce, int(n), S, s.Flags&motifs.FlagGraph != 0)
+	c, err := ncclsel.Rule(q, env)
 	if err != nil {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (vllm all-reduce): %w", err)
 	}
-	inst, err := c.Instance()
-	if err != nil {
-		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (vllm all-reduce): %w", err)
-	}
-	return dispatch.NewKernelChoice(inst), nil
+	return c, nil
 }
 
 func choice(inst facts.Instance) (dispatch.KernelChoice, error) {

@@ -42,9 +42,9 @@ pools:
 // and mixed; the pin recipe composed max(G, H + chain, update))
 // WHEN the vLLM engine builds the layered core for the same deployment and prices each batch on round
 // 3's host counts (round3Host: the pin has one piece a layer plus one and 10 glue frames)
-// THEN the step time is within 3% of round 3's on every batch: the layers compose to the recipe's
+// THEN the step time is within 3.5% of round 3's on every batch: the layers compose to the recipe's
 // step, the remaining gap being the MoE routing's expected value (round 3 averaged five random
-// draws).
+// draws) and the all-reduce, whose waits have been counted since.
 func TestLayeredStepMatchesTheRound3Recipe(t *testing.T) {
 	if s := cublas.NvjetSmallM; s { // round 3's cuBLAS rule at every M (DECODE_GAP §16)
 		cublas.NvjetSmallM = false
@@ -100,7 +100,7 @@ func TestLayeredStepMatchesTheRound3Recipe(t *testing.T) {
 			t.Logf("tp %d %s B %d: got %.1f us want %.1f us (%+.2f%%) G %.1f H %.1f", cfg.TP, st.Mode, len(st.Batch), got*1e6, st.T*1e6, 100*e, st.G*1e6, st.H*1e6)
 		}
 	}
-	if worst > 0.03 {
+	if worst > 0.035 {
 		t.Errorf("worst step error %.2f%%", 100*worst)
 	}
 	t.Logf("worst step error %.2f%%", 100*worst)

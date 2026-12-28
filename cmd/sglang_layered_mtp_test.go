@@ -118,7 +118,7 @@ func TestAVerifysAttentionCoversEveryDraftedRow(t *testing.T) {
 		const n, w, ctx = 5, 4, 9000
 		counts := op.Counts{Tokens: n * w, Padded: n * w, Requests: n, Launch: plan.LaunchGraph}
 		listed, totals := &op.Shape{Counts: counts, Prefill: rowsBatch(n, w, ctx).Reqs}, &op.Shape{Counts: counts}
-		totals.Verifies.Count, totals.Verifies.Width, totals.Verifies.Context = n, w, n*(ctx+w)
+		totals.Verifies.Count, totals.Verifies.Width, totals.Verifies.Context, totals.Verifies.Longest = n, w, n*(ctx+w), ctx+w
 		for i := range pl.Forward {
 			l := &pl.Forward[i]
 			if l.Role != plan.RoleMLAAttention && l.Role != plan.RoleMLAAttentionQV {

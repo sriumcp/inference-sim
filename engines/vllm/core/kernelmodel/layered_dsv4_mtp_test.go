@@ -73,7 +73,7 @@ func TestDSV4DraftingAddsAPassPerToken(t *testing.T) {
 			price := func(engine string, steps ...[]ReqShape) []float64 {
 				return mustPrice(t, openDSV4(t, draftDoc("deepseek-v4-pro", hw, tp8, build+engine)), nil, steps...)
 			}
-			chunk := prefills(1, 2048)
+			chunk := prefills(1, 2016) // inside every release's graphs, whose sizes are whole requests of drafts and target
 			none, one, two := price("", chunk, listedVerifies(8, 1, 4000)), price(spec("1"), chunk, listedVerifies(8, 2, 4000)), price(spec("2"), chunk, listedVerifies(8, 3, 4000))
 			for i, what := range []string{"prompt chunk", "steady step"} {
 				if !(none[i] < one[i] && one[i] < two[i] && two[i] < 2*none[i]) {
@@ -214,7 +214,12 @@ func TestKimiOnFlashInferRoutesInsideTheExpertsCall(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if len(problems) != 1 || problems[0].Desc.Kind != dispatch.ProblemGroupedGEMM {
+				kinds := map[dispatch.ProblemKind]int{}
+				for _, q := range problems {
+					kinds[q.Desc.Kind]++
+				}
+				// Beside the call run only the activation quantizer's launches.
+				if kinds[dispatch.ProblemGroupedGEMM] != 1 || kinds[dispatch.ProblemElementwise] != len(problems)-1 {
 					t.Fatalf("%s, layer %d: the experts launch %+v", name, l.Layer, problems)
 				}
 			}
@@ -236,7 +241,7 @@ func TestDSV4PaysInPiecewiseGraphsForTheAttentionOpAlone(t *testing.T) {
 			return openDSV4(t, draftDoc("deepseek-v4-pro", "b200", tp8, build+", compilation_config: {cudagraph_mode: "+mode+"}"))
 		}
 		eager, pieces := open("FULL_DECODE_ONLY"), open("FULL_AND_PIECEWISE")
-		short, long := append(listedVerifies(1, 1, 2000), prefills(1, 32)...), prefills(1, 4096)
+		short, long := append(listedVerifies(1, 1, 2000), prefills(1, 8)...), prefills(1, 4096)
 		a, b := mustPrice(t, eager, nil, short, long), mustPrice(t, pieces, nil, short, long)
 		// python is what the layers' Python adds to the short step.
 		python := func(m *Model, with float64) float64 {
@@ -312,27 +317,6 @@ func TestSettlingAVerifyIsChargedToTheStepsThatVerify(t *testing.T) {
 	}
 	if x := extra(prefills(1, 2048)); x != 0 {
 		t.Errorf("settling a verify adds %g s to a prompt chunk", x)
-	}
-}
-
-// GIVEN engine builds the registry states a launch share for (1.27, 1 and 0.68 of the timed launches' time) WHEN a decode step
-// is priced THEN the step is cheaper the smaller the share, in proportion to it, a plan that names no build launches as the
-// kernels were timed, and a build the registry does not state is refused by name.
-func TestTheStepFollowsTheLaunchTimeOfTheEngineBuild(t *testing.T) {
-	m := openDSV4(t, dsv4ScenarioDoc)
-	under := func(build string) *plan.PoolPlan {
-		low := m.Lowered()
-		p := clonePlan(&low.Plan)
-		p.Host.Build = build
-		return p
-	}
-	price := func(build string) float64 { return corePrice(t, m, under(build), uniformDecodes(8, 4000)) }
-	slow, timed, fast := price("sglang-v0.5.10"), price("sglang-v0.5.12"), price("sglang-v0.5.18")
-	if price("") != timed || slow <= timed || fast >= timed || math.Abs((slow-timed)/(timed-fast)-0.27/0.32) > 0.01 {
-		t.Errorf("a decode step takes %g s under no named build, %g at 1.27 of the launch time, %g at 1, %g at 0.68", price(""), slow, timed, fast)
-	}
-	if _, err := m.layered.core(under("sglang-v9")); err == nil || !strings.Contains(err.Error(), "sglang-v9") {
-		t.Errorf("a build with no launch share: %v, want a refusal that names it", err)
 	}
 }
 

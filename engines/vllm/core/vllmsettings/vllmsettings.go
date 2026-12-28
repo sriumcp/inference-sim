@@ -93,6 +93,9 @@ type Settings struct {
 	// Quantization "online" it is the format the routed experts are quantized to at load
 	// (OnlineMoE).
 	QuantizationConfigMoE string
+	// MXFP8MoEActivation is engineconfig.Engine.MXFP8MoEActivation: MXFP8 activations stated for a quantized checkpoint's
+	// experts.
+	MXFP8MoEActivation bool
 	// KVCacheDTypeSkipLayers is kv_cache_dtype_skip_layers as stated.
 	KVCacheDTypeSkipLayers []string
 	// BatchShardedSampling is enable_batch_sharded_sampling.
@@ -351,6 +354,7 @@ func Of(e engineconfig.Engine) Settings {
 	if d := e.DisableFlashInferQQuantization; d != nil {
 		s.DisableFlashInferQQuantization = *d
 	}
+	s.MXFP8MoEActivation = e.MXFP8MoEActivation()
 	if q := e.QuantizationConfig; q != nil && q.MoE != nil {
 		s.QuantizationConfigMoE = q.MoE.Weight
 	}

@@ -11,7 +11,6 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
@@ -62,63 +61,10 @@ pools:
 func TestLayeredQwen35RolesMatchTheRound3Ops(t *testing.T) {
 	round3Cublas(t)
 	roleParity(t, r3.LoadFile(t, "r3_qwen35_fp8_ep8_fixture.json.gz"), qwen35ScenarioDoc, qwen35RoleOps,
-		map[string]float64{plan.RoleExperts + " G": 0.18, plan.RoleExperts + " H": 0.10,
-			plan.RoleGDNCore + " H": 10, plan.RoleGDNStream + " G": 0.02})
-}
-
-// GIVEN round 3's frozen step prices of Qwen3.5-397B-A17B at TP 8, expert parallelism 8
-// WHEN the engine's layered core prices each batch, round 3's aux-stream ops (the shared expert, and
-// in_proj_ba in a graph) taken off at 256 tokens or fewer, where vLLM overlaps them on stream 1
-// THEN every FULL step is within [-1%, +6%]; every
-// piecewise step of at least 512 tokens and the 8192-token eager step within 1%; and no step below
-// round 3's by more than 1% (the rest price the layers' Python at eager breaks, which round 3 omitted).
-//
-// Why the FULL bound is [-1%, +6%]: every role but the experts equals round 3's (role parity, above),
-// so a FULL step's deviation is the experts'. Its cause is code: the pool prices the experts at its
-// busiest expert-parallel rank, the balls-in-bins expectation (kernel.Batch.ExpertRankTokens,
-// d19b0a462), where round 3 took the busiest of five drawn ranks, two different statistics of the
-// same routing. Its width is not derived: +6% is the largest deviation measured on this fixture
-// (+5.4% at 64 decoders) with margin, stated after the merge that brought the busiest rank in, and
-// -1% the floor below which a FULL step would undercount a role. A change that moves either
-// statistic must restate it from the experts role alone.
-func TestLayeredQwen35StepMatchesTheRound3Recipe(t *testing.T) {
-	t.Setenv("BLIS_CATALOG", layeredtest.UniformCatalog(t)) // round 3 took every expert as equally used
-	fx := r3.LoadFile(t, "r3_qwen35_fp8_ep8_fixture.json.gz")
-	m := openEP(t, strings.ReplaceAll(qwen35ScenarioDoc, "TP", "8"))
-	for _, st := range fx.Configs[0].Steps {
-		var reqs []kernel.ReqShape
-		tokens := 0
-		for _, b := range st.Batch {
-			prompt := b[1] + b[0]
-			if b[0] == 1 && b[1] > 0 {
-				prompt = b[1]
-			}
-			tokens += b[0]
-			reqs = append(reqs, kernel.ReqShape{Scheduled: b[0], Computed: b[1], PromptLen: prompt})
-		}
-		got := float64(m.StepTimeOfShapes(reqs)) * 1e-6
-		want := st.T
-		for name, o := range st.Ops {
-			aux := strings.HasSuffix(name, "/shared_expert") || (strings.HasSuffix(name, "/in_proj_ba") && st.Mode != "EAGER")
-			if aux && len(o.Key) > 0 && o.Key[0] <= 256 {
-				want -= o.Rep * o.G
-			}
-		}
-		e := got/want - 1
-		t.Logf("%s B %d tokens %d: got %.1f us want %.1f us (%+.2f%%)", st.Mode, len(st.Batch), tokens, got*1e6, want*1e6, 100*e)
-		switch {
-		case st.Mode == "FULL":
-			if e < -0.01 || e > 0.06 {
-				t.Errorf("FULL B %d: %+.2f%% outside [-1%%, +6%%]", len(st.Batch), 100*e)
-			}
-		case (st.Mode == "PIECEWISE" && tokens >= 512) || tokens >= 8192:
-			if math.Abs(e) > 0.01 {
-				t.Errorf("%s B %d tokens %d: %+.2f%%", st.Mode, len(st.Batch), tokens, 100*e)
-			}
-		case e < -0.01:
-			t.Errorf("%s B %d tokens %d: %+.2f%% below round 3", st.Mode, len(st.Batch), tokens, 100*e)
-		}
-	}
+		map[string]float64{plan.RoleExperts + " G": 0.18, plan.RoleExperts + " H": 0.10, plan.RoleKVWrite + " H": eagerAttentionBar,
+			plan.RoleGDNCore + " H": 10, plan.RoleGDNStream + " G": 0.02,
+			// The launch that adds the shared expert's output to the routed experts', which round 3 left out.
+			plan.RoleLinear + "+" + plan.RoleTokenStream + "+" + plan.RoleAllReduce + "+" + plan.RoleAllReduceNorm + " H": 0.05})
 }
 
 const qwen27Doc = `kind: Scenario

@@ -15,6 +15,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/exceptions"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/theta"
 )
 
@@ -27,12 +28,27 @@ type Work struct {
 	// TCBF16, TCFP8, TCTF32 are tensor-pipe operations per unit; CC CUDA-core and SFU
 	// special-function operations per unit.
 	TCBF16, TCFP8, TCTF32, CC, SFU float64
+	// TCSync is bf16 tensor operations whose instruction's own published speed prices them, stated as the operations
+	// the GPU's published peak runs in that time: no achieved fraction applies.
+	TCSync float64
 	// Skew multiplies the compute path for uneven units; HBM and L2 are bytes moved; Dep counts
 	// dependent global round trips; Graph is 1 when the launch is captured in a CUDA graph.
 	Skew, HBM, L2, Dep, Graph float64
+	// Outside is the exception whose measured number the launch uses beyond the sizes it was tested on, or nil.
+	Outside *exceptions.Exception
 	// The communication terms: bytes and protocol steps per link class.
 	LinkBytes, LinkSteps, NVLSBytes float64
-	NetBytes, NetSteps, PCIeBytes   float64
+	// Barriers is the times the ranks meet: each writes a flag to every other and waits for theirs (theta.TBarrier).
+	Barriers float64
+	// Remote is the round trips to other ranks' memory a thread makes one after the other (theta.TRemote), by the bytes
+	// one trip of the whole launch moves; a trip takes the longer of its wait and its bytes over the link.
+	Remote [2]RemoteTrips
+	// LocalTrips is the round trips to the GPU's own memory a thread makes between them (theta.TLocal), BodyTrips those
+	// it makes while the launch's own memory traffic runs.
+	LocalTrips, BodyTrips float64
+	// Fences is the peers a system-scope fence between two stages waits for (theta.TFence).
+	Fences                        float64
+	NetBytes, NetSteps, PCIeBytes float64
 	// PCIeSteps; CommSMs is the SM count a collective is limited to (0: uncapped); MMAV2 is 1
 	// when the MMA runs in the pre-Hopper form; ILP the instruction-level parallelism of a unit.
 	PCIeSteps, CommSMs, MMAV2, ILP float64
@@ -40,6 +56,8 @@ type Work struct {
 	// dependent-chain lengths (per unit, global, per-unit memory); Smem is shared-memory bytes.
 	HostOps, UChain, UGdep float64
 	UMchain, Smem          float64
+	// UClocks is the SM clocks on a unit's latency path, which the other units its SM holds hide.
+	UClocks float64
 	// HostViews and HostFrames are host tensor-metadata bindings and Python frames, the two other
 	// host action classes beside HostOps (attribution A2); Replays counts CUDA-graph replays the host
 	// issues. HostChannel is where the host share runs: HostStep (0, the step's launch issue,
@@ -53,6 +71,9 @@ type Work struct {
 	// before computing (a pipeline that drains at every work tile), so its own compute cannot hide
 	// them. 0: the loads are prefetched ahead of the compute that consumes them.
 	MemSerial float64
+	// HitsQueue marks reads that queue in one path: the bytes L2 already holds follow the ones HBM serves, so the
+	// launch's memory time is the sum of the two and not the longer.
+	HitsQueue bool
 	// InFlight is the bytes one resident CTA keeps in flight from HBM (its memory-level
 	// parallelism: a TMA kernel's pipeline stages times the stage's tile bytes). 0 states no limit
 	// beyond the per-SM cap; otherwise the launch's HBM rate is at most its resident CTAs x InFlight
@@ -71,6 +92,29 @@ type Work struct {
 	// belongs to Layer 3). It is a rate per loop step times the steps the kernel's own launch rule gives,
 	// in clocks, so it carries across the chips of one architecture. 0: the unit's operations are counted.
 	Clocks float64
+	// A unit that is a pipeline of its own (DESIGN_R4 §2.3): Tiles work tiles one after another (0: one), each a stream
+	// and then a final stage. The stream takes the longer of Clocks and of Load, the bytes its SM reads from L2, at the
+	// chip's L2 rate shared over its SMs. The final stage is Tail SM clocks, TailTrips dependent round trips and
+	// TailLoad bytes, and the next tile's stream runs under it. Once is the clocks a unit spends once, whatever its tiles.
+	Tiles, Load, Tail, TailTrips, TailLoad, Once float64
+	// Tensor is SM clocks of bf16 tensor work at the published peak that a barrier puts after Clocks, not under them; the
+	// chip's eps_bf16 slows it.
+	Tensor float64
+	// Products is the tensor operations of the whole launch that Clocks holds, in 16-bit ones: with TCBF16 and TCFP8, what
+	// draws the GPU's power (theta.TensorRate).
+	Products float64
+	// OwnStart is whether a block's start is the kernel's own (Once), where its library's code cannot be read, not θ's.
+	OwnStart bool
+	// Linked is whether the launch is a dependent launch behind the kernel whose output it reads (CUDA's programmatic
+	// dependent launch, stated by both kernels' code): the front end prepares it while that kernel runs, so it adds only
+	// what of its launch time that kernel does not outlast.
+	Linked bool
+	// Within is whether the work is a phase of the launch before it, with no launch time of its own.
+	Within bool
+	// Overlapped is whether the launch exchanges its bytes while its units compute, so that they share its time as the paths do.
+	Overlapped bool
+	// Fetches is the depth steps of that stream whose operands come from HBM, each no shorter than theta.TFetch.
+	Fetches float64
 }
 
 // SerialPath is whether the motifs price each kernel's serial latency path (the dependent global
@@ -95,6 +139,9 @@ const (
 // as the zero Work, and it prices to nothing. A Work with Grid 0 and host actions is host work
 // with no device launch (graph replays, Python glue, scheduler actions).
 func (w *Work) Runs() bool { return w.Grid > 0 }
+
+// RemoteTrips is Count dependent round trips to other ranks' memory, each moving Bytes.
+type RemoteTrips struct{ Count, Bytes float64 }
 
 // NewWork is the work of an empty launch with launch.COLS's defaults: one CTA, occupancy, skew,
 // ILP and graph capture 1, every amount 0.
@@ -145,14 +192,16 @@ type Shape struct {
 	// 0 elsewhere): the experts see M − Alike independent tokens and one pattern of Alike rows.
 	Alike int64
 	// Spread is how unevenly the experts are used, in thousandths (plan.PrimitiveShape.Spread; a grouped
-	// expert GEMM's, 0 is uniform).
-	Spread int64
+	// expert GEMM's, 0 is uniform), and SpreadGrowth how fast it grows with the tokens.
+	Spread, SpreadGrowth int64
 	// Fresh is how many of a grouped expert GEMM's M tokens pick their experts independently, in thousandths (moe.Routing.Fresh;
 	// 0 is all of them).
 	Fresh int64
 	// Busy is the busiest expert-parallel rank's load, stated as the tokens at which an evenly loaded rank
 	// would receive its rows (M or less, and 0: every rank evenly loaded). The step waits for that rank.
 	Busy int64
+	// Linked is whether the problem's first launch is a dependent one behind the problem before it (plan.LoweredLayer.Linked).
+	Linked bool
 }
 
 // Load is what a context problem (attention) reads of the step's contexts: the exact totals and
@@ -208,7 +257,10 @@ type Priced struct {
 	// beyond the per-launch floor times the fraction of the SMs its resident CTAs occupy
 	// (min(1, Grid / (Occ x SMs))). Launches on concurrent streams share the SMs, so a region of
 	// lanes costs at least the sum of its launches' SM (the composer's resource bound).
-	SM          float64
+	SM float64
+	// Launch is the part of Device the launch holds the command front end for, before any CTA runs. One front end serves
+	// every stream, so a launch does not hide under another stream's.
+	Launch      float64
 	HostChannel uint8
 	Resource    kernel.Resource
 	Class       kernel.Class

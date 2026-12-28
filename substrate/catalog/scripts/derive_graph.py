@@ -11909,13 +11909,15 @@ def derive(config_path: Path, model: str, headers: dict[str, dict[str, Any]] | N
         _HEADERS = None
 
 
-def measured_spread(card: dict[str, Any]) -> float | None:
-    """The spread model.yaml's expert_use states, or None where the use was not measured."""
-    return (card.get("expert_use") or {}).get("routing_spread")
+def measured_spread(card: dict[str, Any]) -> dict[str, float] | None:
+    """The spread model.yaml's expert_use states and, where it was counted at several step sizes, its growth; None where the
+    use was not measured."""
+    use = card.get("expert_use") or {}
+    return {k: use[k] for k in ("routing_spread", "routing_growth") if k in use} or None
 
 
-def state_routing_spread(graph: dict[str, Any], spread: float | None, model: str) -> dict[str, Any]:
-    """Copy the routing_spread of model.yaml's expert_use, how unevenly the routed experts are used, to
+def state_routing_spread(graph: dict[str, Any], spread: dict[str, float] | None, model: str) -> dict[str, Any]:
+    """Copy the routing_spread and routing_growth of model.yaml's expert_use, how unevenly the routed experts are used, to
     every routed-expert node, after its top_k. It is counted by running the checkpoint's router, so no config states it."""
     if spread is None:
         return graph
@@ -11930,10 +11932,10 @@ def state_routing_spread(graph: dict[str, Any], spread: float | None, model: str
             for v in value.values():
                 visit(v)
             if value.get("op") == "GroupedGEMM" and not value.get("shared"):
-                fields = [(k, v) for k, v in value.items() if k != "routing_spread"]
+                fields = [(k, v) for k, v in value.items() if k not in ("routing_spread", "routing_growth")]
                 at = [k for k, _ in fields].index("top_k") + 1
                 value.clear()
-                value.update(fields[:at] + [("routing_spread", spread)] + fields[at:])
+                value.update(fields[:at] + list(spread.items()) + fields[at:])
                 found += 1
 
     visit(graph)

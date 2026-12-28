@@ -40,13 +40,6 @@ const (
 // token-expert rows, where the first (gate-up, w13) reads the tokens once each.
 const FlagDown uint32 = 1 << 8
 
-// FlagLibrary36 marks a matmul_ogs launch of triton_kernels v3.6.0; without it the launch is v3.5.1's.
-const FlagLibrary36 uint32 = 1 << 15
-
-// FlagStepRate marks a tuned TRT-LLM launch of a FlashInfer whose tuned configurations run at the untuned rows' rate per
-// step (vLLM before v0.22.0); without it they run at the tensor pipe's.
-const FlagStepRate uint32 = 1 << 17
-
 // FlagMicroscaled marks fp8 weights and activations with an 8-bit scale per 32 elements (MXFP8), which the tensor cores
 // apply themselves. Without it fp8 weights have one fp32 scale per block, which the kernel applies.
 const FlagMicroscaled uint32 = 1 << 18
@@ -54,6 +47,10 @@ const FlagMicroscaled uint32 = 1 << 18
 // FlagRebuild marks the routing of vLLM v0.20 and v0.21, which takes triton_kernels' top-k and then makes its routing data
 // again: casts of the ids, a new bitmatrix and its column sums and sort (make_routing_data).
 const FlagRebuild uint32 = 1 << 16
+
+// FlagKernels36 marks triton_kernels v3.6.0 (vLLM v0.18 to v0.21) on the routing and the grouped GEMMs: more launches make
+// the routing data, and the GEMM's tile is taller.
+const FlagKernels36 uint32 = 1 << 17
 
 // MarlinBlock8Rows is attribution A9: Marlin with block_size_m 8 runs mma_trans
 // (csrc/moe/marlin_moe_wna16/marlin_template.h:270,1144-1146@3b3ffc97: moe_block_size 8, the

@@ -452,6 +452,10 @@ type LoweredLayer struct {
 	// whole. Their zero values are every step and every row. Only an entry priced by token counts states them.
 	When  StepWhen
 	Ranks int
+	// Linked is the most padded tokens of a step replaying one CUDA graph at which the entry's first launch is a dependent one
+	// behind the kernel before it (CUDA's programmatic dependent launch, stated by both kernels' code), so that it adds no launch
+	// time (EXPERIMENTAL, read only by the layered core). 0: at no size.
+	Linked int
 }
 
 // EagerHostTerms is EagerHost's terms, none where the entry states none.
@@ -506,6 +510,9 @@ type HostTerm struct {
 	Prefill, Decode      bool
 	PerChunk             int
 }
+
+// NoDependentLaunch is the KernelImpl.Version a row states for a release that leaves its library's dependent launches off.
+const NoDependentLaunch = "no-dependent-launch"
 
 // KernelImpl names the exact kernel that runs a primitive. The coefficient registry's lookup
 // key is its CodeHash, not a package version (design §6.2): a version bump that leaves a kernel
@@ -582,6 +589,8 @@ type PrimitiveShape struct {
 	// Spread is how unevenly a grouped multiply's experts are used, in thousandths
 	// (model.Node.RoutingSpread); 0 is uniform.
 	Spread int
+	// SpreadGrowth is how fast that spread grows with the step's tokens, in thousandths (model.Node.RoutingGrowth).
+	SpreadGrowth int
 	// Heads, KVHeads and HeadDim are an attention primitive's geometry on this rank.
 	Heads, KVHeads, HeadDim int
 	// Window bounds context-dependent work in tokens; 0 is unbounded.
@@ -787,9 +796,6 @@ type HostPlan struct {
 	// its work to finish before it returns, so the host cannot run ahead of the device and each
 	// launch pays a synchronisation round trip the asynchronous run hides.
 	BlockingLaunch bool
-	// Build names the engine build that runs, for a cost that its image's CUDA runtime and framework move and its
-	// source does not show (coefficient.Scope.EngineBuild). Empty means not stated: no such cost is priced.
-	Build string
 	// Admission is the shape of the queue a request waits in before the engine admits it: the
 	// host work of tokenizing it, which only so many requests do at once. The engine states it
 	// from its own settings; what a request asks of it is the cost model's answer

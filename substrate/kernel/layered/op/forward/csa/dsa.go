@@ -134,6 +134,8 @@ func dsaIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 	if motifs.Graph(&motif.Shape{Flags: g}) != 0 && t <= dualStreamTokens {
 		keys, gate = 1, 2
 	}
+	part := l.Shape.Window & shapeflag.IndexPart >> shapeflag.IndexPartShift
+	runs := func(p int) bool { return part == 0 || part == p }
 	on := func(lane uint8, ps ...op.Problem) {
 		for i := range ps {
 			ps[i].Stream = lane
@@ -141,36 +143,54 @@ func dsaIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 		dst = append(dst, ps...)
 	}
 	// The key: its projection, its layer norm, its Hadamard rotation (rotate_activation), its quantization with the cache write.
-	on(keys, dense(cb, hd, h), ew(at, t*hd, t*hd*bf16, t*hd*bf16, 1, 0, g))
+	if runs(shapeflag.IndexProjections) {
+		on(keys, dense(cb, hd, h), ew(at, t*hd, t*hd*bf16, t*hd*bf16, 1, 0, g))
+	}
 	if pool > 1 {
 		// The pool's gate, a score per key element, and its softmax-weighted sum with the pool's earlier tokens, which the
 		// kernel that quantizes and writes the key takes (kpool_fp8_index.py).
 		on(gate, dense(cb, hd, h))
 		on(keys, ew(at, t*hd, 2*2*t*hd*bf16, t*keyWords*fp32/pool, 5, 1, g))
 	} else {
-		on(keys, ew(at, t*hd, t*hd*bf16, t*hd*bf16, hadamard, 0, g), ew(at, t*hd, t*hd*bf16, t*keyWords*fp32, 1, 0, g))
+		if runs(shapeflag.IndexRotations) {
+			on(keys, ew(at, t*hd, t*hd*bf16, t*hd*bf16, hadamard, 0, g))
+		}
+		if runs(shapeflag.IndexStore) {
+			on(keys, ew(at, t*hd, t*hd*bf16, t*keyWords*fp32, 1, 0, g))
+		}
 	}
 	if bd == 0 && sp.Longest <= k {
 		return dst, nil
 	}
-	if l.Shape.Format == linear.FP8Block128 {
+	switch {
+	case !runs(shapeflag.IndexProjections):
+	case l.Shape.Format == linear.FP8Block128:
 		if dst, err = linear.FP8GEMM(o, linear.FP8Row(o), t, nh*hd, ql, g, dst); err != nil {
 			return dst, err
 		}
-	} else {
+	default:
 		dst = append(dst, dense(cb, nh*hd, ql))
 	}
 	// The head weights (_project_and_scale_head_gates): their projection and its scale. A pooled index has no rotary embedding
 	// and casts the projection's input to fp32; without a pool the rotary embedding turns queries and keys in one launch.
 	if pool > 1 {
 		dst = append(dst, ew(at, t*h, t*h*bf16, t*h*fp32, 0, 0, g))
-	} else {
+	} else if runs(shapeflag.IndexRotations) {
 		dst = append(dst, ew(at, t*(nh+1)*hd, t*(nh+1)*hd*bf16, t*(nh+1)*hd*bf16, 3, 0, g))
 	}
-	dst = append(dst, dense(cb, nh, h), ew(at, t*nh, t*nh*fp32, t*nh*fp32, 1, 0, g),
-		ew(at, t*nh*hd, t*nh*hd*bf16, t*nh*hd*bf16, hadamard, 0, g), // the queries' rotation
-		ew(at, t*nh*hd, t*nh*hd*bf16, t*nh*keyWords*fp32, 1, 0, g),  // their quantization (act_quant)
-		ew(at, t*nh, 2*t*nh*fp32, t*nh*fp32, 1, 0, g))               // _apply_q_scale_and_softmax_scale
+	if runs(shapeflag.IndexProjections) {
+		dst = append(dst, dense(cb, nh, h), ew(at, t*nh, t*nh*fp32, t*nh*fp32, 1, 0, g))
+	}
+	if runs(shapeflag.IndexRotations) {
+		dst = append(dst, ew(at, t*nh*hd, t*nh*hd*bf16, t*nh*hd*bf16, hadamard, 0, g)) // the queries' rotation
+	}
+	if runs(shapeflag.IndexStore) {
+		dst = append(dst, ew(at, t*nh*hd, t*nh*hd*bf16, t*nh*keyWords*fp32, 1, 0, g)) // the queries' quantization (act_quant)
+	}
+	if !runs(shapeflag.IndexScores) {
+		return dst, nil
+	}
+	dst = append(dst, ew(at, t*nh, 2*t*nh*fp32, t*nh*fp32, 1, 0, g)) // _apply_q_scale_and_softmax_scale
 	if l.Shape.Window&shapeflag.IndexSplitScale != 0 {
 		dst = append(dst, ew(at, t*nh, t*nh*fp32, t*nh*fp32, 1, 0, g))
 	}

@@ -23,8 +23,9 @@ func samePrice(a, b float64) bool { return a-b < 1e-9*b && b-a < 1e-9*b }
 // GIVEN DeepSeek-V4-Pro on each release's layer, on two Blackwell parts
 // WHEN steps up to the 2,048 tokens FlashInfer tunes for are priced, and priced again as if its tuner had picked each one's
 // configuration at the step's own tokens
-// THEN v0.21, which leaves the tuner off, never gains by that and loses at a full step; v0.20, which tunes at powers of two
-// and rounds down, pays the same at a power of two and more at some size between two; a later release pays the same everywhere.
+// THEN v0.21, which leaves the tuner off, pays more at some size, and v0.20, which tunes at powers of two and rounds down, the same
+// at a power of two and another price at some size between two, neither gaining more than the 1.5% that two configurations can be
+// apart; a later release pays the same everywhere.
 func TestDSV4PaysForTheExpertConfigurationItsReleaseServes(t *testing.T) {
 	sizes := []int{1, 16, 64, 100, 256, 511, 512, 700, 900, 1023, 1024, 2047, 2048}
 	var steps [][]ReqShape
@@ -35,21 +36,24 @@ func TestDSV4PaysForTheExpertConfigurationItsReleaseServes(t *testing.T) {
 		for _, build := range []string{"", dsv4V21, dsv4V20} {
 			m := openDSV4(t, draftDoc("deepseek-v4-pro", hw, tp8, build))
 			now, tuned := mustPrice(t, m, nil, steps...), mustPrice(t, m, startUpTuned, steps...)
-			more := 0
+			more, other := 0, 0
 			for i, n := range sizes {
 				same := samePrice(now[i], tuned[i])
+				if !same {
+					other++
+				}
 				if !same && now[i] > tuned[i] {
 					more++
 				}
-				if !same && now[i] < tuned[i] {
+				if now[i] < 0.985*tuned[i] {
 					t.Errorf("%s %q, %d tokens: %g s, faster than the tuned %g", hw, build, n, now[i], tuned[i])
 				}
 				if power := n&(n-1) == 0; !same && (build == "" || build == dsv4V20 && power) {
 					t.Errorf("%s %q, %d tokens: %g s, want the tuned %g", hw, build, n, now[i], tuned[i])
 				}
 			}
-			if (more > 0) != (build != "") {
-				t.Errorf("%s %q: %d steps cost more than tuned", hw, build, more)
+			if (other > 0) != (build != "") || build == dsv4V21 && more == 0 {
+				t.Errorf("%s %q: %d steps cost other than tuned, %d of them more", hw, build, other, more)
 			}
 		}
 	}
@@ -95,7 +99,7 @@ func TestDSV4PadsItsQueryApartUpToV021(t *testing.T) {
 
 // GIVEN DeepSeek-V4-Pro at v0.21, whose attention inputs run on the default stream and one auxiliary stream
 // WHEN steps are priced as lowered, without their side streams, and with every launch in series
-// THEN each lies between the other two, below the series; and with few requests, whose kernels leave SMs free, scoring the
+// THEN each lies between the other two, below the series; and with eight requests, whose kernels leave SMs free, scoring the
 // index in line costs more, since the whole indexer is beside the MLA compressor.
 func TestDSV4V021RunsTheIndexerBesideTheCompressor(t *testing.T) {
 	m := openDSV4(t, draftDoc("deepseek-v4-pro", "b200", tp8, dsv4V21))
@@ -117,7 +121,7 @@ func TestDSV4V021RunsTheIndexerBesideTheCompressor(t *testing.T) {
 		if now[i] < alone[i]*(1-1e-12) || now[i] >= serial[i] {
 			t.Errorf("%d requests: %g s outside [%g, %g)", b, now[i], alone[i], serial[i])
 		}
-		if b <= 8 && scored[i] <= now[i] {
+		if b == 8 && scored[i] <= now[i] {
 			t.Errorf("%d requests: scoring in line takes %g s, not above %g beside the compressor", b, scored[i], now[i])
 		}
 	}

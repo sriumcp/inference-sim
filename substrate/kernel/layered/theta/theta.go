@@ -89,10 +89,25 @@ const (
 	// TSettle is the time a speculative step takes, beside its passes, to accept a verify's tokens and hand them to the
 	// next pass, in an engine that does so outside its graphs (plan.DraftPolicy.SettlesOnDevice). Optional.
 	TSettle
-	// LaunchShare is t_launch under an engine build's own runtime (its CUDA and framework), as a share of the t_launch the
-	// kernels were timed under. Resolve needs an entry for a build the engine names and folds it into
-	// t_launch, so no price reads it apart; an engine that names none launches as the kernels were timed.
-	LaunchShare
+	// TFork is the time a layer waits to start a second device stream and to join it. Optional: without it a second stream
+	// is free.
+	TFork
+	// TRemote is a round trip to another GPU's memory over NVLink, and TLocal one to the GPU's own, as a block that
+	// keeps every thread waiting on one sees them. TBarrier is the ranks' meeting at a flag. Optional together: a θ
+	// without them prices no all-reduce that waits on them.
+	TRemote
+	TLocal
+	TBarrier
+	// TFence is the wait of a system-scope fence between the stages of a pull all-reduce, a peer GPU. Optional: without
+	// it the fence is free.
+	TFence
+	// TFetch is the least time between two depth steps of a dense product whose weights come from HBM, whatever their bytes.
+	// Optional: without it a step waits for its bytes and its arithmetic alone.
+	TFetch
+	// TensorRate is the 16-bit tensor operations a second the GPU keeps up within its power limit (an 8-bit one counts
+	// half, a 4-bit one a quarter): below the published peak, whose clock a long product cannot hold. Optional: without
+	// it the clock never falls.
+	TensorRate
 	numTerms
 )
 
@@ -101,12 +116,11 @@ const (
 type Scope uint8
 
 // The scopes. Every entry states hardware; a fabric term also states fabric, a host term
-// host_cpu, an engine build term engine_build.
+// host_cpu.
 const (
 	ScopeHardware Scope = iota + 1
 	ScopeFabric
 	ScopeHostCPU
-	ScopeEngineBuild
 )
 
 func (s Scope) String() string {
@@ -117,8 +131,6 @@ func (s Scope) String() string {
 		return "fabric"
 	case ScopeHostCPU:
 		return "host_cpu"
-	case ScopeEngineBuild:
-		return "engine_build"
 	}
 	return fmt.Sprintf("scope(%d)", uint8(s))
 }
@@ -203,7 +215,13 @@ var specs = [numTerms]spec{
 	TIssue:           {name: "t_issue", unit: vocab.UnitMicrosecondsPerLaunch, scope: ScopeHostCPU, cost: CostHost, optional: true},
 	TEagerMultimodal: {name: "t_eager_multimodal", unit: vocab.UnitMicrosecondsPerRequest, scope: ScopeHostCPU, cost: CostHost, optional: true},
 	TSettle:          {name: "t_settle", unit: vocab.UnitMicrosecondsPerStep, scope: ScopeHostCPU, cost: CostHost, optional: true},
-	LaunchShare:      {name: "launch_share", unit: vocab.UnitDimensionless, scope: ScopeEngineBuild, cost: CostLaunch, optional: true},
+	TFork:            {name: "t_fork", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware, cost: CostLaunch, optional: true},
+	TRemote:          {name: "t_remote", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware, cost: CostLink, optional: true},
+	TLocal:           {name: "t_local", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware, cost: CostMemory, optional: true},
+	TBarrier:         {name: "t_barrier", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware, cost: CostLink, optional: true},
+	TFence:           {name: "t_fence", unit: vocab.UnitMicrosecondsPerHop, scope: ScopeHardware, cost: CostLink, optional: true},
+	TFetch:           {name: "t_fetch", unit: vocab.UnitMicrosecondsPerDependency, scope: ScopeHardware, cost: CostMemory, optional: true},
+	TensorRate:       {name: "tensor_rate", unit: vocab.UnitOperationsPerMicrosecond, scope: ScopeHardware, cost: CostCompute, optional: true},
 }
 
 // Name is the term's registry entry name.
@@ -263,8 +281,6 @@ func ByName(name string) (Term, bool) {
 type Target struct {
 	Chip   *hardware.Chip
 	Fabric *hardware.Fabric
-	// Build is the engine build that runs (plan.HostPlan.Build); "" where the engine names none.
-	Build string
 }
 
 func (t Target) String() string {
@@ -352,7 +368,7 @@ func Resolve(sets []*coefficient.Set, target Target) (*Theta, error) {
 	if target.Chip == nil || target.Chip.Name == "" {
 		return nil, fmt.Errorf("layer 1 (θ): no chip to resolve θ for")
 	}
-	point := coefficient.Point{Hardware: target.Chip.Name, HostCPU: target.Chip.HostCPU, EngineBuild: target.Build}
+	point := coefficient.Point{Hardware: target.Chip.Name, HostCPU: target.Chip.HostCPU}
 	if target.Fabric != nil {
 		point.Fabric = target.Fabric.Name
 	}
@@ -381,10 +397,6 @@ func Resolve(sets []*coefficient.Set, target Target) (*Theta, error) {
 	th := &Theta{}
 	for _, t := range Terms() {
 		if len(match[t]) == 0 {
-			if t == LaunchShare && target.Build != "" {
-				problems = append(problems, fmt.Sprintf("no entry for %s on %s under the engine build %s", t.Name(), target, target.Build))
-				continue
-			}
 			if t.Optional() || (t.Scope() == ScopeFabric && target.Fabric == nil) {
 				continue
 			}
@@ -404,12 +416,6 @@ func Resolve(sets []*coefficient.Set, target Target) (*Theta, error) {
 			th.trust[t] = kernel.Trust{Rank: r, Method: string(c.Entry.Method), Entry: c.Entry.Name}
 		}
 	}
-	if th.has.Has(LaunchShare) {
-		th.v[TLaunch] *= th.v[LaunchShare]
-		if th.trust[LaunchShare].Rank > th.trust[TLaunch].Rank {
-			th.trust[TLaunch] = th.trust[LaunchShare]
-		}
-	}
 	if len(problems) > 0 {
 		sort.Strings(problems)
 		return nil, fmt.Errorf("layer 1 (θ): %s", strings.Join(problems, "; "))
@@ -425,9 +431,6 @@ func scopeProblem(t Term, s coefficient.Scope) string {
 	if len(s.Hardware) == 0 {
 		return "states no hardware"
 	}
-	if len(s.EngineBuild) > 0 && t.Scope() != ScopeEngineBuild {
-		return "only " + LaunchShare.Name() + " is scoped by engine build; the entry states " + s.Describe()
-	}
 	switch t.Scope() {
 	case ScopeFabric:
 		if len(s.Fabric) == 0 {
@@ -436,10 +439,6 @@ func scopeProblem(t Term, s coefficient.Scope) string {
 	case ScopeHostCPU:
 		if len(s.HostCPU) == 0 {
 			return "a host term states no host_cpu"
-		}
-	case ScopeEngineBuild:
-		if len(s.EngineBuild) == 0 {
-			return "an engine build term states no engine_build"
 		}
 	}
 	return ""

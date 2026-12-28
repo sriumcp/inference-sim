@@ -114,7 +114,7 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		default:
 			return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's experts are lowered on Humming or Marlin; moe_backend %q is not", f.eng.MoEBackend)
 		}
-		entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
+		f.router(i, router.N, H, false, format == int4G32Format && moe == rowTRTLLMMoE && f.build.CastsINT4Routing)
 		if f.ep > 1 {
 			if moe != rowTRTLLMMoE || format != nvfp4Format {
 				return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5's experts under expert parallelism are lowered for NVFP4 weights on FlashInfer's TRT-LLM kernels only")
@@ -126,12 +126,13 @@ func kimiLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			// ones wherever one tensor-parallel group holds every expert.
 			heads := shapeflag.RouterGrouped
 			if moe == rowTRTLLMMoE {
-				heads = 0
+				heads = f.kimiRouting()
 			}
-			entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format,
+			entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: format,
 				Heads: heads}, false, false)
 		}
 		entry(i, plan.RoleGatedMLP, side, plan.PrimitiveShape{N: sg.N / 2 / tp, K: H, M: sharedExpertSideStreamTokens, Format: sideFormat}, false, false)
+		f.addShared(i, H, rowInductor, 1)
 		f.kimiEagerHost(i, true, side == rowCuteDSLLinear)
 		return nil
 	}
@@ -177,6 +178,18 @@ func (f *forwardBuilder) kimiEagerHost(i int, moe, flashInferLinears bool) {
 	}
 }
 
+// kimiRouting is what the release launches around FlashInfer's call to route the experts DeepSeek's way (engineconfig.Runs).
+func (f *forwardBuilder) kimiRouting() int {
+	var b int
+	if f.build.CastsRoutingBias {
+		b |= shapeflag.CastsBias
+	}
+	if f.build.RoutesApart {
+		b |= shapeflag.RoutesApart
+	}
+	return b
+}
+
 // kimiExpertParallel is the routed NVFP4 experts where f.ep ranks hold Experts/ep of them each, unsharded (read at nightly
 // e2fa2859, fused_moe/oracle/nvfp4.py select_nvfp4_moe_backend: FLASHINFER_TRTLLM first, its monolithic class before its
 // modular one).
@@ -189,7 +202,7 @@ func (f *forwardBuilder) kimiEagerHost(i int, moe, flashInferLinears bool) {
 //     (prepare_finalize/naive_dp_ep.py), the pack of the ids and weights, FlashInfer's call and the reduce-scatter.
 func (f *forwardBuilder) kimiExpertParallel(i int, ex *model.Node, H int) {
 	across := f.tp == 1
-	heads := shapeflag.OwnTokens
+	heads := shapeflag.OwnTokens | f.kimiRouting()
 	if across {
 		heads = shapeflag.SeparateSelection | shapeflag.GroupedSelection
 		f.addBase(rowGather)
@@ -197,7 +210,7 @@ func (f *forwardBuilder) kimiExpertParallel(i int, ex *model.Node, H int) {
 		f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK, Format: nvfp4Format}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	}
-	f.entry(i, plan.RoleExperts, rowTRTLLMMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(),
+	f.entry(i, plan.RoleExperts, rowTRTLLMMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(),
 		Format: nvfp4Format, Heads: heads, KVHeads: f.ep}, false, false)
 	if across {
 		f.entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)

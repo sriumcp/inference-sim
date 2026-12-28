@@ -195,8 +195,8 @@ func TestTheHopperRuleDoesNotAnswerForBlackwell(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ref, err := cublas.Round3(q, e); err != nil || got != ref {
-			t.Errorf("N %d: chose %+v, argmin %+v (%v)", n, got.Instance(), ref.Instance(), err)
+		if ref, err := dispatch.Argmin(cublas.Tiled(&e.s, 1<<40, nil), e); err != nil || got != ref {
+			t.Errorf("N %d: chose %+v, the least price is %+v (%v)", n, got.Instance(), ref.Instance(), err)
 		}
 		q.Row.Arch, q.Ctx.SMs = "sm_90a", int32(c.SMCount)
 		hopper, err := cublas.Choose(q, e)

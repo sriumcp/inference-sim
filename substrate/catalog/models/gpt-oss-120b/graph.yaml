@@ -64,7 +64,8 @@ layer_kinds:
     k: 2880
     experts: 128
     top_k: 4
-    routing_spread: 0.33
+    routing_spread: 0.327
+    routing_growth: 0.05
     weight_dtype: mxfp4
     bias_dtype: bf16
   - op: All2All
@@ -130,7 +131,8 @@ layer_kinds:
     k: 2880
     experts: 128
     top_k: 4
-    routing_spread: 0.33
+    routing_spread: 0.327
+    routing_growth: 0.05
     weight_dtype: mxfp4
     bias_dtype: bf16
   - op: All2All

@@ -2,7 +2,6 @@ package waves_test
 
 import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/coefficient"
-	"github.com/inference-sim/inference-sim/substrate/load"
 	"math"
 	"testing"
 
@@ -99,77 +98,45 @@ func TestPriceIsMonotoneInWork(t *testing.T) {
 	}
 }
 
-// GIVEN θ without t_frame (V0) and with V1's t_frame overlay
-// WHEN host work holding operations, views and frames is priced
-// THEN V0 prices all three at t_pyop, bit for bit as one count (today's expression); V1 prices the
-// frames at t_frame and the rest at t_pyop; work with no frames prices the same under both and
-// does not read t_frame; and V1 with t_frame set to t_pyop reproduces V0 (metamorphic).
-func TestFramesPriceAtTFrameOnlyWhenThetaHasIt(t *testing.T) {
+// GIVEN θ with a time of its own for a tensor binding (t_view) and for a Python frame (t_frame), and θ without one of them
+// WHEN host work holding operations, bindings and frames is priced
+// THEN each count is priced at its own time, a count whose time θ lacks at t_pyop, and a time is read only when its
+// count is not zero.
+func TestHostActionsPriceAtTheirOwnTimes(t *testing.T) {
 	chip := layeredtest.Chip(t)
 	env := &motif.Env{Chip: chip, SMs: chip.SMCount}
-	v0, err := theta.Resolve(layeredtest.ThetaWithout(t, "t_frame"), theta.Target{Chip: chip})
-	if err != nil {
-		t.Fatal(err)
-	}
-	v1, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: chip})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v0.Has(theta.TFrame) || !v1.Has(theta.TFrame) {
-		t.Fatalf("t_frame: V0 %v, V1 %v", v0.Has(theta.TFrame), v1.Has(theta.TFrame))
-	}
-	r0, r1 := v0.Read(), v1.Read()
-	py, fr := r0.At(theta.TPyop), r1.At(theta.TFrame)
-	price := func(th *theta.Theta, w motif.Work) (float64, theta.Mask) {
-		v := th.Read()
-		p := waves.Pricer{}.Price(w, env, &v)
-		return p.Host, v.Used()
-	}
-	for _, c := range [][3]float64{{80, 0, 12}, {20, 3, 21}, {0, 0, 7}, {1, 0, 0}, {13, 155, 279}} {
-		w := motif.Work{HostOps: c[0], HostViews: c[1], HostFrames: c[2], HostChannel: motif.HostStep}
-		h0, _ := price(v0, w)
-		if want := (c[0] + c[1] + c[2]) * py; h0 != want {
-			t.Errorf("V0 %v: host %.17g, want %.17g (t_pyop per action)", c, h0, want)
+	resolve := func(sets []*coefficient.Set) *theta.Theta {
+		th, err := theta.Resolve(sets, theta.Target{Chip: chip})
+		if err != nil {
+			t.Fatal(err)
 		}
-		h1, used := price(v1, w)
-		want := c[2] * fr
-		if c[0]+c[1] != 0 {
-			want += (c[0] + c[1]) * py
-		}
-		if math.Abs(h1-want) > 1e-18 {
-			t.Errorf("V1 %v: host %.17g, want %.17g", c, h1, want)
-		}
-		if c[2] == 0 && (h1 != h0 || used.Has(theta.TFrame)) {
-			t.Errorf("V1 %v without frames: host %.17g vs V0 %.17g, read t_frame %v", c, h1, h0, used.Has(theta.TFrame))
-		}
-		if c[2] > 0 && !(h1 < h0) {
-			t.Errorf("V1 %v: frames at t_frame (%g) < t_pyop (%g) must lower the host price: %g vs %g", c, fr, py, h1, h0)
-		}
+		return th
 	}
-	// Metamorphic: V1's set with t_frame = t_pyop prices as V0 does (to rounding).
-	var eq []*coefficient.Set
-	for _, s := range layeredtest.Theta(t) {
-		if s.Name == "h200-r12m" {
-			c := *s
-			c.Coefficients = append([]coefficient.Entry(nil), s.Coefficients...)
-			for i := range c.Coefficients {
-				if c.Coefficients[i].Name == "t_frame" {
-					c.Coefficients[i].Value = py * 1e6
-				}
+	full := resolve(layeredtest.Theta(t))
+	r := full.Read()
+	py, view, frame := r.At(theta.TPyop), r.At(theta.TView), r.At(theta.TFrame)
+	if !(view < py && frame < py) {
+		t.Fatalf("t_view %g or t_frame %g is not below t_pyop %g", view, frame, py)
+	}
+	for _, c := range []struct {
+		name        string
+		th          *theta.Theta
+		view, frame float64
+	}{
+		{"all", full, view, frame},
+		{"no t_view", resolve(layeredtest.ThetaWithout(t, "t_view")), py, frame},
+		{"no t_frame", resolve(layeredtest.ThetaWithout(t, "t_frame")), view, py},
+	} {
+		for _, n := range [][3]float64{{80, 0, 12}, {20, 3, 21}, {0, 0, 7}, {1, 0, 0}, {13, 155, 279}, {0, 5, 0}} {
+			v := c.th.Read()
+			h := waves.Pricer{}.Price(motif.Work{HostOps: n[0], HostViews: n[1], HostFrames: n[2], HostChannel: motif.HostStep}, env, &v).Host
+			if want := n[0]*py + n[1]*c.view + n[2]*c.frame; math.Abs(h-want) > 1e-15 {
+				t.Errorf("%s %v: host %g, want %g", c.name, n, h, want)
 			}
-			s = &c
+			if used := v.Used(); used.Has(theta.TView) && n[1] == 0 || used.Has(theta.TFrame) && n[2] == 0 {
+				t.Errorf("%s %v: read a time of an action it does not hold", c.name, n)
+			}
 		}
-		eq = append(eq, s)
-	}
-	veq, err := theta.Resolve(eq, theta.Target{Chip: chip})
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := motif.Work{HostOps: 20, HostFrames: 21, HostChannel: motif.HostStep}
-	a, _ := price(v0, w)
-	b, _ := price(veq, w)
-	if rel(a, b) > 1e-12 {
-		t.Errorf("t_frame = t_pyop: %.17g vs V0 %.17g", b, a)
 	}
 }
 
@@ -293,38 +260,85 @@ func TestLockstepSerialPathIsNotHiddenByCoResidentCTAs(t *testing.T) {
 	}
 }
 
-// GIVEN θ with t_view (theta/r14) and θ without it
-// WHEN host work with operations, tensor bindings and Python frames is priced
-// THEN r14 prices the bindings alone at t_view and reads it only when there are any.
-func TestBindingsPriceAtTViewOnlyWhenThetaHasIt(t *testing.T) {
-	chip := layeredtest.Chip(t)
-	env := &motif.Env{Chip: chip, SMs: chip.SMCount}
-	resolve := func(dir string) *theta.Theta {
-		d, err := load.Open(load.Options{RegistryOverlays: []string{"../../../../registry/experiments/invariance/theta/" + dir}})
+// GIVEN a launch bound by its arithmetic and one bound by the HBM, on a GPU that states its SM clock
+// WHEN the clock rises THEN the first gets faster and the second does not, and no launch gets slower; stating the clock the
+// datasheet peak implies changes nothing.
+func TestTheSMClockSpeedsUpTheArithmeticAlone(t *testing.T) {
+	th, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: layeredtest.Chip(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := th.Read()
+	at := func(mhz float64, w motif.Work) float64 {
+		c := *layeredtest.Chip(t)
+		c.SMClockMHz = mhz
+		return waves.Pricer{}.Price(w, &motif.Env{Chip: &c, SMs: 132}, &v).Device
+	}
+	compute, memory := motif.NewWork(), motif.NewWork()
+	compute.Grid, compute.Units, compute.TCBF16 = 1320, 1320, 1e10
+	memory.Grid, memory.Units, memory.HBM = 1320, 1320, 1e10
+	implied := layeredtest.Chip(t).FP32Peak * 1e6 / (132 * 256)
+	for name, w := range map[string]motif.Work{"arithmetic": compute, "HBM": memory} {
+		if unstated, same := at(0, w), at(implied, w); rel(unstated, same) > 1e-9 {
+			t.Errorf("%s: %g at the implied clock, %g with none stated", name, same, unstated)
+		}
+	}
+	if slow, fast := at(1500, compute), at(1800, compute); rel(slow/fast, 1.2) > 0.02 {
+		t.Errorf("a clock 1.2 times as fast speeds arithmetic up %g times", slow/fast)
+	}
+	if slow, fast := at(1500, memory), at(1800, memory); fast > slow || rel(slow, fast) > 0.02 {
+		t.Errorf("the clock moves an HBM-bound launch from %g to %g", slow, fast)
+	}
+}
+
+// GIVEN a GPU that states the tensor operations a second it keeps up within its power limit
+// WHEN a launch grows from a few operations to many THEN no launch runs them faster than that rate, an 8-bit one counted half;
+// a short launch, or one that waits for memory, takes what it takes without a limit.
+func TestNoLaunchOutrunsThePowerLimit(t *testing.T) {
+	th, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: layeredtest.Chip(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &motif.Env{Chip: layeredtest.Chip(t), SMs: 132}
+	price := func(w motif.Work, v theta.View) float64 { return waves.Pricer{}.Price(w, env, &v).Device }
+	free := th.Read()
+	limited := func(rate float64) theta.View {
+		th, err := theta.Resolve(layeredtest.ThetaWith(t, "sfu_rate", "tensor_rate", rate/1e6), theta.Target{Chip: layeredtest.Chip(t)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		th, err := theta.Resolve(d.LayeredSets(), theta.Target{Chip: chip})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return th
+		return th.Read()
 	}
-	without, with := resolve("r13"), resolve("r14")
-	r := with.Read()
-	saved := r.At(theta.TPyop) - r.At(theta.TView)
-	if saved <= 0 {
-		t.Fatalf("t_view %g is not below t_pyop %g", r.At(theta.TView), r.At(theta.TPyop))
-	}
-	for _, c := range [][3]float64{{3, 60, 61}, {0, 5, 0}, {80, 0, 12}} {
-		w := motif.Work{HostOps: c[0], HostViews: c[1], HostFrames: c[2], HostChannel: motif.HostStep}
-		a, b := without.Read(), with.Read()
-		h0, h1 := waves.Pricer{}.Price(w, env, &a).Host, waves.Pricer{}.Price(w, env, &b).Host
-		if math.Abs(h0-h1-c[1]*saved) > 1e-15 {
-			t.Errorf("%v: host %g without t_view, %g with it; want %g less", c, h0, h1, c[1]*saved)
+	for _, fp8 := range []bool{false, true} {
+		held := 0
+		for _, ops := range []float64{1e8, 1e10, 1e12, 1e14} {
+			w := motif.NewWork()
+			w.Grid, w.Units = 1320, 1320
+			sixteen := ops
+			if w.TCBF16 = ops / w.Units; fp8 {
+				w.TCBF16, w.TCFP8, sixteen = 0, ops/w.Units, ops/2
+			}
+			unlimited := price(w, free)
+			for _, share := range []float64{0.5, 2} { // of the rate the launch reaches with no limit
+				rate := share * sixteen / unlimited
+				got := price(w, limited(rate))
+				if got < unlimited || got < sixteen/rate*(1-1e-12) {
+					t.Errorf("%g operations (8-bit %v) take %g s under %g a second, %g with no limit", ops, fp8, got, rate, unlimited)
+				}
+				if share > 1 && rel(got, unlimited) > 1e-12 {
+					t.Errorf("%g operations (8-bit %v) under a limit they do not reach take %g s, %g without it", ops, fp8, got, unlimited)
+				}
+				if got > unlimited {
+					held++
+				}
+			}
+			w.HBM = 1e13
+			if a, b := price(w, free), price(w, limited(sixteen/unlimited/2)); ops < 1e12 && a != b {
+				t.Errorf("a launch that waits for memory takes %g s under a power limit, %g without", b, a)
+			}
 		}
-		if used := b.Used(); used.Has(theta.TView) != (c[1] > 0) {
-			t.Errorf("%v: read t_view %v", c, used.Has(theta.TView))
+		if held == 0 {
+			t.Error("no launch reaches its limit: the law is vacuous")
 		}
 	}
 }

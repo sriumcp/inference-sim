@@ -49,7 +49,7 @@ func TestOptFlagsFollowTritonKernels(t *testing.T) {
 		{4 * 64, 96, 16, 128, 4},
 		{4 * 64, 64, 16, 64, 4},
 	} {
-		f, err := moe.OptFlags(c.rows, 128, c.n, plan.DtypeMXFP4, optin)
+		f, err := moe.OptFlags(c.rows, 128, c.n, plan.DtypeMXFP4, optin, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,7 +57,7 @@ func TestOptFlagsFollowTritonKernels(t *testing.T) {
 			t.Errorf("rows %d n %d: %+v, want block_m %d block_n %d stages %d", c.rows, c.n, f, c.bm, c.bn, c.stages)
 		}
 	}
-	f, err := moe.OptFlags(4*8192, 128, 2880, plan.DtypeMXFP4, 100*1024)
+	f, err := moe.OptFlags(4*8192, 128, 2880, plan.DtypeMXFP4, 100*1024, false)
 	if err != nil || f.Stages != 2 {
 		t.Errorf("99 KB of shared memory: %+v %v, want 2 stages", f, err)
 	}

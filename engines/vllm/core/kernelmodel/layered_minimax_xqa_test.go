@@ -72,7 +72,7 @@ func TestMiniMaxXQAChargesFlashInfersHostCount(t *testing.T) {
 	if want := (plan.HostCount{Ops: 3, Views: 60, Frames: 61}); x.EagerAttention != want {
 		t.Errorf("FlashInfer XQA eager attention %+v, want %+v", x.EagerAttention, want)
 	}
-	if want := (plan.HostCount{Ops: 20, Frames: 21}); y.EagerAttention != want {
+	if want := (plan.HostCount{Ops: 4, Views: 16, Frames: 38}); y.EagerAttention != want {
 		t.Errorf("FA3 eager attention %+v, want the FA pair %+v", y.EagerAttention, want)
 	}
 	for _, a := range []plan.HostActions{x, y} {

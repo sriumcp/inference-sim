@@ -76,7 +76,7 @@ func TestEachMergedLaunchMakesItsOwnStepsCheaper(t *testing.T) {
 		if a, b := us(t, false, c.older, c.settings, decode), us(t, false, c.newer, c.settings, decode); c.merges && a-b < 30 || !c.merges && !near(a, b) {
 			t.Errorf("decode of %s to %q (%s): %.2f us to %.2f, merges launches: %t", c.older, c.newer, c.settings, a, b, c.merges)
 		}
-		if a, b := us(t, false, c.older, c.settings, prefill), us(t, false, c.newer, c.settings, prefill); math.Abs(a-b) > 3 {
+		if a, b := us(t, false, c.older, c.settings, prefill), us(t, false, c.newer, c.settings, prefill); math.Abs(a-b) > 1e-5*a {
 			t.Errorf("prefill of %s to %q (%s): %.2f us to %.2f", c.older, c.newer, c.settings, a, b)
 		}
 	}
@@ -206,20 +206,26 @@ func TestHopperRunsFlashInfersDeltaRuleOnAnFP32State(t *testing.T) {
 // GIVEN Qwen3.5 with its drafter, whose attention runs on FlashInfer on H100 and on TRT-LLM's kernels on B200
 // WHEN verifies are priced
 // THEN the host's work shows in the step on H100, where the scheduler reads the verify's lengths on the host, and grows with
-// the requests it walks over; and B200's step hides the work of more requests.
+// the requests it walks over; and B200's step hides the work of more requests: of what the host's work grows by, next to
+// nothing shows (what does is the step's two device streams, which share the SMs).
 func TestTheHostWaitsForAVerifyWhoseLengthsItReads(t *testing.T) {
-	shown := func(hopper bool, requests int) float64 { // the step's time beyond its device time, in microseconds
+	shown := func(hopper bool, requests int) (beyond, host float64) { // the step's time beyond its device time, and the host's, in microseconds
 		k, err := deltaNet(t, hopper, "v0.5.19", chain4)
 		if err != nil {
 			t.Fatal(err)
 		}
 		e := k.StepTime(rowsBatch(requests, 4, 2000))
-		return (e.Overlap - (e.NoOverlap - e.PerResource[kernel.ResourceHost])).Seconds() * 1e6
+		h := e.PerResource[kernel.ResourceHost]
+		return (e.Overlap - (e.NoOverlap - h)).Seconds() * 1e6, h.Seconds() * 1e6
 	}
-	if few, many := shown(true, 1), shown(true, 16); few <= 0 || many <= few {
-		t.Errorf("H100: host work adds %.1f us to a verify of 1 request, %.1f of 16", few, many)
+	few, hostFew := shown(true, 1)
+	many, hostMany := shown(true, 16)
+	if few <= 0 || many-few < (hostMany-hostFew)/10 {
+		t.Errorf("H100: a verify shows %.1f us beyond its device time for 1 request, %.1f for 16, of host work of %.1f and %.1f", few, many, hostFew, hostMany)
 	}
-	if few, many := shown(false, 1), shown(false, 16); many > few {
-		t.Errorf("B200: host work adds %.1f us to a verify of 1 request, %.1f of 16", few, many)
+	few, hostFew = shown(false, 1)
+	many, hostMany = shown(false, 16)
+	if hostMany <= hostFew || many-few > (hostMany-hostFew)/10 {
+		t.Errorf("B200: a verify shows %.1f us beyond its device time for 1 request, %.1f for 16, of host work of %.1f and %.1f", few, many, hostFew, hostMany)
 	}
 }

@@ -198,27 +198,28 @@ func TestSpecVerifyWalksTokensSerially(t *testing.T) {
 	}
 }
 
-// GIVEN the Triton chunk kernel at 8,192 tokens and 16 value heads
+// GIVEN the Triton chunk kernels at 8,192 tokens and 16 value heads
 // WHEN requests are added or the prompt doubles
-// THEN the programs grow with (requests x heads x chunks) while the walk grows with the longest prompt alone.
-func TestTritonChunkSpreadsItsProgramsAndWalksTheLongestPrompt(t *testing.T) {
-	of := func(b, l int64) (walk, programs motif.Work) {
-		w := tritonChunk(motif.Shape{M: b, N: l, K: b * l, Batch: 4, Groups: 16}, nil)
-		if len(w) != 2 {
-			t.Fatalf("%d launches, want the walk and the programs", len(w))
+// THEN the bytes follow the tokens, a longer prompt takes longer even where the added requests would fit beside it, since a
+// request's chunks are walked in turn, and no launch is priced without programs.
+func TestTritonChunkWalksAPromptAndSpreadsRequests(t *testing.T) {
+	of := func(b, l int64) (longest, bytes float64) {
+		for _, w := range tritonChunk(motif.Shape{M: b, N: l, K: b * l, Batch: 4, Groups: 16}, 148, nil) {
+			if w.Units <= 0 {
+				t.Fatalf("a launch of no programs: %+v", w)
+			}
+			longest, bytes = longest+w.Clocks+w.Tail, bytes+w.HBM
 		}
-		return w[0], w[1]
+		return longest, bytes
 	}
-	w1, p1 := of(1, 8192)
-	if p1.Units != 16*128 {
-		t.Errorf("%v programs, want one per head and 64-token chunk (%d)", p1.Units, 16*128)
+	one, io := of(1, 8192)
+	more, ioMore := of(2, 8192)
+	long, ioLong := of(1, 16384)
+	if ioMore != 2*io || ioLong <= 1.9*io || ioLong > 2*io {
+		t.Errorf("bytes %.0f, of two requests %.0f, of a doubled prompt %.0f", io, ioMore, ioLong)
 	}
-	w4, p4 := of(4, 8192)
-	if p4.Units != 4*p1.Units || w4.Clocks != w1.Clocks {
-		t.Errorf("4 requests: %v programs and a walk of %v; want %v and %v", p4.Units, w4.Clocks, 4*p1.Units, w1.Clocks)
-	}
-	if w2, p2 := of(1, 16384); p2.Units != 2*p1.Units || w2.Clocks <= w1.Clocks {
-		t.Errorf("a doubled prompt: %v programs, walk %v", p2.Units, w2.Clocks)
+	if more < one || long <= more {
+		t.Errorf("clocks %.0f, of two requests %.0f, of a doubled prompt %.0f", one, more, long)
 	}
 }
 
@@ -260,15 +261,15 @@ func TestTheBlackwellChunkKernelCutsALongPromptWhereSMsAreIdle(t *testing.T) {
 }
 
 // GIVEN FlashInfer's one-token update on Blackwell WHEN a verify walks more tokens a request
-// THEN each token adds the same clocks and one written state, while the state is read once; an fp32 state moves twice the
+// THEN each further token adds the same clocks and one written state, while the state is read once; an fp32 state moves twice the
 // bytes a bf16 one does; and Hopper, which runs another kernel, refuses a bf16 state.
 func TestTheBlackwellUpdateReadsAStateOnceAndWritesItEachToken(t *testing.T) {
 	at := func(q int64, in plan.Dtype) motif.Work {
 		return blackwellWork(t, KernelCuteDecode, motif.Shape{M: 32, N: 8, K: 32, Batch: q, In: in})
 	}
-	one, two, four := at(1, "bf16"), at(2, "bf16"), at(4, "bf16")
-	if two.Clocks != 2*one.Clocks || four.Clocks != 4*one.Clocks {
-		t.Errorf("clocks at 1, 2 and 4 tokens: %.0f, %.0f, %.0f", one.Clocks, two.Clocks, four.Clocks)
+	one, two, three, four := at(1, "bf16"), at(2, "bf16"), at(3, "bf16"), at(4, "bf16")
+	if a, b := three.Clocks-two.Clocks, four.Clocks-three.Clocks; math.Abs(a-b) > 1 || a <= 0 || two.Clocks <= one.Clocks {
+		t.Errorf("clocks at 1 to 4 tokens: %.0f, %.0f, %.0f, %.0f", one.Clocks, two.Clocks, three.Clocks, four.Clocks)
 	}
 	if step, read := two.HBM-one.HBM, 2*one.HBM-two.HBM; math.Abs(four.HBM-one.HBM-3*step) > 1 || read <= 0 || read >= step {
 		t.Errorf("bytes at 1, 2 and 4 tokens: %.0f, %.0f, %.0f", one.HBM, two.HBM, four.HBM)

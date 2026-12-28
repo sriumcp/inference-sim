@@ -25,7 +25,7 @@ func TestAMeasuredExpertUseMovesNoPriceAndIsSaid(t *testing.T) {
 			nodes := append([]model.Node(nil), g.LayerKinds[i].Nodes...)
 			for j := range nodes {
 				if nodes[j].Op == model.OpGroupedGEMM && !nodes[j].IsSharedExpert() {
-					nodes[j].RoutingSpread = spread
+					nodes[j].RoutingSpread, nodes[j].RoutingGrowth = spread, 0
 				}
 			}
 			g.LayerKinds[i].Nodes = nodes

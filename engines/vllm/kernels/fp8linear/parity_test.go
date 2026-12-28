@@ -169,6 +169,9 @@ func TestBlockFP8LinearMatchesRound3(t *testing.T) {
 				want := la.Work()
 				gv, wv := reflect.ValueOf(g), reflect.ValueOf(want)
 				for f := 0; f < gv.NumField(); f++ {
+					if gv.Field(f).Kind() != reflect.Float64 {
+						continue // Outside, a note on the price
+					}
 					name := la.Name + "." + gv.Type().Field(f).Name
 					e := rel(gv.Field(f).Float(), wv.Field(f).Float())
 					worst[name] = max(worst[name], e)

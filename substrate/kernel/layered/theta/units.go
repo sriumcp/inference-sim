@@ -41,6 +41,12 @@ func toSI(u vocab.Unit) float64 {
 // core's one conversion out of seconds.
 func Duration(seconds float64) time.Duration { return units.Seconds(seconds).Duration() }
 
+// FromMega is a rate in mega-units per second (a chip's SMClockMHz) in per-second units.
+func FromMega(x float64) float64 { return x * 1e6 }
+
+// FromGiga is a rate in giga-units per second (a chip's IntraNodeBwGBps) in per-second units.
+func FromGiga(x float64) float64 { return x * 1e9 }
+
 // tera is the catalog's TFLOP/s and TB/s prefix.
 const tera = 1e12
 

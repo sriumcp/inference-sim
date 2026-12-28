@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/sirupsen/logrus"
 
@@ -437,6 +438,11 @@ func sglangHostTier(o *deployment.Offload, par deployment.Parallelism) (*sglange
 	return &sglangengine.HostTier{Device: t.Device, Bytes: t.Bytes, Ranks: max(par.TP, 1) * max(par.PP, 1)}, nil
 }
 
+// randomTextEncode is how much longer a tokenizer takes per token over a benchmark client's completion prompt, random token
+// ids decoded to text, than over the ordinary text host_tokenize_per_token was timed on: the median of four public tokenizers
+// (substrate/registry/experiments/invariance/e2e/tokenizer_cost.py), the factor t_tok holds for the vLLM engine.
+const randomTextEncode = 1.37
+
 // sglangHostDemand is the Environment of an SGLang engine in the host: it answers what a request
 // asks of the admission queue from the pool's SGLang kernel, whose host coefficients are keyed by
 // SGLang's host code (engines/sglang/code_paths.json), and nothing else. The engine opens its
@@ -472,6 +478,9 @@ func (e sglangHostDemand) PromptHostDemand(p plan.PoolPlan, prompt, messageStart
 			tokens = frontend.LongestPiece(tokens)
 		}
 		h.Service += e.k.TokenizeDemand(tokens)
+		if len(messageStarts) == 0 {
+			h.Service = time.Duration(float64(h.Service) * randomTextEncode)
+		}
 		if e.secondPass && len(messageStarts) > 0 {
 			h.Service += e.k.AdmissionDemand(len(prompt)).Service + e.k.TokenizeDemand(len(prompt))
 		}

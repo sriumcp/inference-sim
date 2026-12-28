@@ -55,6 +55,7 @@ PoolPlan.Tiers # not yet priced: the cost model reads a plan in the boundary tra
 PoolPlan.Weights # not yet priced: the cost model reads a plan in the boundary transition's equivalence step
 PrimitiveShape.Experts # not yet priced: the cost model reads a plan in the boundary transition's equivalence step
 PrimitiveShape.Spread # layered core only: motif/moe TestSpreadMatchesDrawnRouting; the cost model reads the graph node
+PrimitiveShape.SpreadGrowth # layered core only: motif/moe TestAGrowingSpreadEvensOutLargerSteps; the cost model reads the graph node
 PrimitiveShape.HeadDim # not yet priced: the cost model reads a plan in the boundary transition's equivalence step
 PrimitiveShape.Heads # not yet priced: the cost model reads a plan in the boundary transition's equivalence step
 PrimitiveShape.K # not yet priced: the cost model reads a plan in the boundary transition's equivalence step

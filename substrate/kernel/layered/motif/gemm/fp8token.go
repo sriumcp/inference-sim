@@ -14,6 +14,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // The per-token fp8 linear's kernels.
@@ -52,7 +53,9 @@ const scaledMMAlign = 16
 // fp8 MMAs over ceil(K/BK) k-blocks, HBM the compulsory bytes (A, B one byte, D bf16) and L2 the
 // tiles' A and B stage bytes over their multicast shares plus D, at least HBM. Round 3 takes the
 // grid as the tile count and occupancy 1.
-func ScaledMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+//
+// On compute capability 10 it is FlashInfer's CUTLASS build of the same product, counted as every tiled product there.
+func ScaledMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	if s.In != plan.DtypeFP8 || s.Out != plan.DtypeBF16 {
 		return dst, fmt.Errorf("layer 3 (cost): scaled_mm prices fp8 -> bf16, not %q -> %q", s.In, s.Out)
 	}
@@ -61,13 +64,21 @@ func ScaledMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 	if n <= 0 || k <= 0 || bm <= 0 || bn <= 0 || bk <= 0 {
 		return dst, fmt.Errorf("layer 3 (cost): scaled_mm N %d, K %d, tile %v", n, k, inst.Tile)
 	}
+	if env != nil && env.Chip != nil {
+		if major, ok := env.Chip.CapabilityMajor(); ok && major == 10 {
+			t := fp8Tiled(m, n, bm, bn)
+			return append(dst, t.work(m, n, k, env, &s)), nil
+		}
+	}
 	cm, cn, swap := scaledMMAlgo(inst.Algo)
 	np, kp := motifs.Cdiv(n, scaledMMAlign)*scaledMMAlign, motifs.Cdiv(k, scaledMMAlign)*scaledMMAlign
 	km, kn := m, np
 	if swap {
 		km, kn = np, m
 	}
-	tiles := motifs.Cdiv(km, bm) * motifs.Cdiv(kn, bn)
+	// CUTLASS hands tiles to whole clusters: one that hangs over the output still computes all of its tiles
+	// (cutlass/gemm/kernel/tile_scheduler_params.h PersistentTileSchedulerSm90Params::initialize, v4.4.1; no swizzle).
+	tiles := motifs.Cdiv(km, bm*cm) * cm * motifs.Cdiv(kn, bn*cn) * cn
 	nk := motifs.Cdiv(kp, bk)
 	out := m * n * outBytes
 	u2 := float64((m*k+k*n)*fp8Bytes + out)
@@ -80,6 +91,28 @@ func ScaledMM(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 	w.Graph = motifs.Graph(&s)
 	motifs.Pipelined(&w, int64(inst.Stages), (bm/cn+bn/cm)*bk*fp8Bytes)
 	return append(dst, w), nil
+}
+
+// fp8Tiled is FlashInfer's CUTLASS fp8 product (one scale a tensor) on tiles of bm x bn.
+func fp8Tiled(m, n, bm, bn int64) tiled {
+	return tiled{tiles: motifs.Cdiv(m, bm) * motifs.Cdiv(n, bn), rows: bm, cols: bn, flops: trtform.FP8Flops,
+		num: 1, den: 1, pad: tiledRows, in: [2]int64{m, n}}
+}
+
+// TunedFP8Tile is the tile FlashInfer's autotuner finds fastest for that product among its candidates
+// (include/flashinfer/gemm/fp8_gemm_cutlass_template.h getConfigs at v0.3.0): the least clocks, its reads counted.
+func TunedFP8Tile(m, n, k int64, sms int) (rows, cols int64) {
+	env, best := motif.Env{SMs: sms}, math.Inf(1)
+	for _, r := range [...]int64{64, 128} {
+		for _, c := range [...]int64{64, 128, 256} {
+			t := fp8Tiled(m, n, r, c)
+			w := t.work(m, n, k, &env, &motif.Shape{})
+			if clocks := w.Clocks + w.Tail + w.Load/trtform.SharedBytes; clocks < best {
+				rows, cols, best = r, c, clocks
+			}
+		}
+	}
+	return rows, cols
 }
 
 // Token quant constants (lowering/inductor_fp8_quant.py quant_launch; lower_gemm.py): the amax and

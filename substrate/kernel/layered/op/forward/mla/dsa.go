@@ -3,6 +3,8 @@
 package mla
 
 import (
+	"math"
+
 	"fmt"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -61,12 +63,12 @@ func sparse(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Prob
 	if bd > 0 {
 		ctx := min(mean, g.reorder)
 		dst = append(dst, attn(o.Row(l), motif.Shape{Batch: bd, M: 1, K: ctx, N: g.lat, Groups: g.hl<<16 | 1, In: l.Shape.Dtype,
-			Flags: gf | mm.FlagAbsorbed | uint32(g.rope)<<mm.DimShift}))
+			Flags: gf | mm.FlagAbsorbed | uint32(g.rope)<<mm.DimShift, Wide: [3]int64{bd * ctx}}))
 	}
 	_, split := o.RowOK(FlashMLA[0], FlashMLA[1])
 	if read := float64(sp.Read) / float64(max(sp.Tokens, 1)); sp.Tokens > 0 && generated && !split {
-		dst = append(dst, chosen(o.Row(l), dispatch.ProblemReduction, mcsa.KernelTRTSparse,
-			motif.Shape{M: sp.Tokens, N: g.hl, Batch: mcsa.Bits(read), Flags: gf}))
+		dst = append(dst, attn(o.Row(l), motif.Shape{Batch: sp.Tokens, M: 1, K: int64(math.Ceil(read)), N: g.lat, Groups: g.hl<<16 | 1,
+			In: l.Shape.Dtype, Flags: gf | mm.FlagAbsorbed | uint32(g.rope)<<mm.DimShift, Wide: [3]int64{sp.Rows}}))
 	} else if sp.Tokens > 0 {
 		fm, err := rowOf(o, FlashMLA)
 		if err != nil {
@@ -145,12 +147,9 @@ func chosen(row facts.RowID, kind dispatch.ProblemKind, k facts.KernelID, s moti
 func sparseKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
 	k := int64(l.Shape.Window)
 	bd, ctx, sp := csa.Paged(s, k)
-	key := op.ContextKey{bd, min(ctx, k), sp.Tokens, sp.Read}
-	if sp.Tokens > 0 && sp.Longest <= k { // whole rows: the requests' mean shape, and the padding of the step's tokens
-		key[4], key[5], key[6] = int64(len(s.Prefill)), sp.Rows, 1
-	}
-	if o.Stands(l, TileLang[0], TileLang[1]) { // whose prefill reads no row of the cache twice from memory
-		key[5] = sp.Rows
+	key := op.ContextKey{bd, min(ctx, k), sp.Tokens, sp.Read, 0, sp.Rows} // a prefill reads no row of the cache twice from memory
+	if sp.Tokens > 0 && sp.Longest <= k {                                 // whole rows: the requests' mean shape, and the padding of the step's tokens
+		key[4], key[6] = int64(len(s.Prefill)), 1
 	}
 	return key, true
 }

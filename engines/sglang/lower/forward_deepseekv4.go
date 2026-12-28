@@ -2,7 +2,8 @@
 // DeepSeek-V4's forward on the layered core, on compute capabilities 9 and 10, by code analysis of SGLang v0.5.12 to v0.5.14
 // (python/sglang/srt/models/deepseek_v4.py and deepseek_v4_nextn.py; layers/attention/deepseek_v4_backend.py and dsv4/;
 // layers/quantization/mxfp4.py; jit_kernel/deepseek_v4.py, jit_kernel/dsv4 from v0.5.13). v0.5.11 has no DeepSeek-V4: a run
-// labelled with it used an image built before the model was merged, and is lowered as v0.5.12's layers.
+// labelled with it used an image of the branch the model was merged from (lmsysorg/sglang:deepseek-v4-hopper, -blackwell, -b300),
+// whose own source says which launches it makes apart (config.Release.ApartDeepSeekV4).
 
 package lower
 
@@ -31,6 +32,7 @@ const (
 	dsv4CacheBytes                        = 584 // a cached token or record: 448 fp8, 64 bf16 rotary, 7 scale and 1 pad byte
 	dsv4Rope                              = 64  // the rotary part of a 512-wide head
 	dsv4RotateOps, dsv4StoreOps           = 3, 8
+	hadamardOps                           = 8  // log2(128) additions an element and the scale
 	flashMLAHeads                         = 64 // FlashMLA takes 64 or 128 query heads
 )
 
@@ -65,7 +67,7 @@ func lowerDeepseekV4(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chi
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
 	}
 	sm := map[int]string{9: "sm_90a", 10: "sm_100a"}[major]
-	f := deepseekV4Forward{rel: rel, V: g.Global.VocabSize, mega: mega, streamMax: dsv4StreamTokens10}
+	f := deepseekV4Forward{rel: rel, V: g.Global.VocabSize, major: major, mega: mega, streamMax: dsv4StreamTokens10}
 	f.deepseekForward = deepseekForward{into: &p.Forward, mode: shapeflag.SeparateSelection, aligned: shapeflag.ActFP8Group, expertsRow: rowTRTExperts, p: p, tp: tp, attnTP: par.AttnTPSize,
 		dp: dp, ep: 1, fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize}
 	if major == 9 {
@@ -125,6 +127,7 @@ type deepseekV4Forward struct {
 	V         int
 	hc        int // hyper-connection streams
 	streamMax int
+	major     int  // the GPU's compute capability, 9 or 10
 	mega      bool // the routed experts run on MegaMoE, split over the data-parallel ranks
 }
 
@@ -141,7 +144,13 @@ func (f *deepseekV4Forward) reduceMix(i int, second bool) {
 	} else if !f.dp {
 		f.entry(i, plan.RoleAllReduce, rowJITAR, plan.PrimitiveShape{N: f.H}, true)
 	}
+	if f.rel.ApartDeepSeekV4 {
+		s.Window = 0
+	}
 	f.entry(i, plan.RoleHyperConn, rowTileLang, s, false)
+	if f.rel.ApartDeepSeekV4 {
+		f.entry(i, plan.RoleMLANorms, rowRMSNorm, plan.PrimitiveShape{N: f.H}, false)
+	}
 	f.opens = true // the sub-block's own streams run beside one another, not beside the mix
 }
 
@@ -266,11 +275,28 @@ func (f *deepseekV4Forward) attention(i int, kind *model.LayerKind) error {
 		return err
 	}
 	f.entry(i, plan.RoleMLANorms, rowRMSNorm, plan.PrimitiveShape{N: ql}, false)
+	// The side streams start on what the fused projection and its norm made (wait_event qkv_a_ready, q_lora_ready).
+	f.opens = !drafting
 	if err := linear(query, qB, hl*d); err != nil {
 		return err
 	}
-	f.stream(i, rowJIT, hl*d, hl*d*bf16Bytes, hl*d*bf16Bytes, dsv4StoreOps) // the queries' norm and rotation, written in the padded buffer
-	on(latent, f.entry(i, plan.RoleTokenStream, rowJIT, plan.PrimitiveShape{N: d, K: d * bf16Bytes, M: dsv4CacheBytes, Heads: dsv4StoreOps}, false))
+	// launch is one pass over n elements a token on a lane.
+	launch := func(lane int, r forwardRow, n, rd, wr, ops int) {
+		on(lane, f.entry(i, plan.RoleTokenStream, r, plan.PrimitiveShape{N: n, K: rd, M: wr, Heads: ops}, false))
+	}
+	// The queries' norm and rotation, written in the padded buffer, and the latent key's, written in the cache.
+	if q := hl * d; f.rel.ApartDeepSeekV4 {
+		launch(query, rowJIT, q, q*bf16Bytes, q*bf16Bytes, normOps)
+		launch(query, rowJIT, hl*dsv4Rope, hl*dsv4Rope*bf16Bytes, hl*dsv4Rope*bf16Bytes, dsv4RotateOps)
+		if f.attnTP > 1 {
+			launch(query, rowAt, q, q*bf16Bytes, q*bf16Bytes, 0)
+		}
+		launch(latent, rowJIT, d, d*bf16Bytes, d*bf16Bytes, normOps)
+		launch(latent, rowJIT, dsv4Rope, dsv4Rope*bf16Bytes, dsv4Rope*bf16Bytes, dsv4RotateOps)
+	} else {
+		launch(query, rowJIT, q, q*bf16Bytes, q*bf16Bytes, dsv4StoreOps)
+	}
+	launch(latent, rowJIT, d, d*bf16Bytes, dsv4CacheBytes, dsv4StoreOps)
 	if ix := nodeOf(kind, model.Op("Attention"), "block_index_scores"); ix != nil {
 		wq, weights, wkv := gemm("index_wq_b"), gemm("index_weights_proj"), gemm("index_compressor_fused_wkv_wgate")
 		save, store := state("index_compressor_save_state"), state("index_compressor_compress_store")
@@ -282,11 +308,22 @@ func (f *deepseekV4Forward) attention(i int, kind *model.LayerKind) error {
 				return err
 			}
 		}
-		on(index, f.entry(i, plan.RoleIndexerQuery, rowJIT, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim}, false))
+		if q := ix.NumQHeads * ix.HeadDim; f.rel.ApartDeepSeekV4 { // the rotation, the Hadamard transform and the quantizer; the weights' scale
+			launch(index, rowJIT, ix.NumQHeads*dsv4Rope, ix.NumQHeads*dsv4Rope*bf16Bytes, ix.NumQHeads*dsv4Rope*bf16Bytes, dsv4RotateOps)
+			launch(index, rowJIT, q, q*bf16Bytes, q*bf16Bytes, hadamardOps)
+			launch(index, rowJIT, q, q*bf16Bytes, q, dsv4StoreOps)
+			launch(index, rowJIT, ix.NumQHeads, 2*ix.NumQHeads*fp32Bytes, ix.NumQHeads*fp32Bytes, 2)
+		} else {
+			on(index, f.entry(i, plan.RoleIndexerQuery, rowJIT, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim}, false))
+		}
 		if err := linear(index, wkv, wkv.N); err != nil {
 			return err
 		}
 		on(index, f.entry(i, plan.RoleCompressor, rowJIT, plan.PrimitiveShape{HeadDim: ix.HeadDim, N: save, K: store, Window: ix.CompressRatio}, false))
+		// Between the state's launch and the cache write: the record's norm with its rotation and its Hadamard transform
+		// (compressor.py forward_compress).
+		launch(index, rowJIT, ix.HeadDim, ix.HeadDim*bf16Bytes, ix.HeadDim*bf16Bytes, dsv4StoreOps)
+		launch(index, rowJIT, ix.HeadDim, ix.HeadDim*bf16Bytes, ix.HeadDim*bf16Bytes, hadamardOps)
 		on(index, f.entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, M: att.IndexTopK, KVHeads: shapeflag.TokenRows}, false))
 	}
 	if att.CompressRatio > 0 {
@@ -299,12 +336,20 @@ func (f *deepseekV4Forward) attention(i int, kind *model.LayerKind) error {
 			return err
 		}
 		on(records, f.entry(i, plan.RoleCompressor, rowJIT, plan.PrimitiveShape{HeadDim: d, N: save, K: store, Window: att.CompressRatio}, false))
+		launch(records, rowJIT, d, d*bf16Bytes, d*bf16Bytes, dsv4StoreOps)
 	}
 	f.opens = true
 	f.entry(i, plan.RoleSparseMLA, rowFlashMLA, plan.PrimitiveShape{Heads: padded, HeadDim: d, KVHeads: shapeflag.TokenRows, Window: att.Window, K: att.CompressRatio, M: att.IndexTopK, N: dsv4CacheBytes}, false)
-	// The output: the inverse rotation in place, then its block-FP8 quantization with the grouped product, and wo_b.
+	// The output: the inverse rotation in place, the grouped product, and wo_b. On compute capability 10 the product is DeepGEMM's
+	// over block-FP8 numbers the engine quantizes first (SGLANG_OPT_FP8_WO_A_GEMM); on 9 the server turns that off and the product
+	// is torch.einsum over bf16 weights (server_args.py _handle_cache_compatibility's caller, deepseek_v4.py@v0.5.12).
 	f.stream(i, rowJIT, hl*dsv4Rope, hl*dsv4Rope*bf16Bytes, hl*dsv4Rope*bf16Bytes, dsv4RotateOps)
-	f.entry(i, plan.RoleGroupedOProj, rowDeepGEMM, plan.PrimitiveShape{Heads: hl, HeadDim: d, Experts: gl, N: ol}, false)
+	if f.major == 9 {
+		f.entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: gl * ol, K: hl / gl * d, Format: bf16Format}, false)
+		f.stream(i, rowAt, gl*ol, gl*ol*bf16Bytes, gl*ol*bf16Bytes, 0) // einsum's rows made contiguous for wo_b
+	} else {
+		f.entry(i, plan.RoleGroupedOProj, rowDeepGEMM, plan.PrimitiveShape{Heads: hl, HeadDim: d, Experts: gl, N: ol, KVHeads: padded}, false)
+	}
 	r, format, err := f.linear(oB)
 	if err != nil {
 		return err
@@ -315,7 +360,7 @@ func (f *deepseekV4Forward) attention(i int, kind *model.LayerKind) error {
 
 // megaMoE is the experts split over the data-parallel ranks (DeepseekV2MoE.forward with DeepGEMM's MegaMoE): the gate and
 // top-k, one launch of dispatch, both products and combine, and the shared expert, whole on every rank, beside it in a
-// captured step. No public timing says how far the launch overlaps its parts, so they are priced one after another.
+// captured step.
 func (f *deepseekV4Forward) megaMoE(i int, kind *model.LayerKind) error {
 	router, ex, up := nodeOf(kind, model.Op("GEMM"), "router"), nodeOf(kind, model.Op("GroupedGEMM"), "experts"), nodeOf(kind, model.Op("GEMM"), "shared_gate_up")
 	if router == nil || ex == nil || up == nil || ex.WeightDType != model.DTypeMXFP4 || ex.TopK <= 0 {
@@ -326,12 +371,11 @@ func (f *deepseekV4Forward) megaMoE(i int, kind *model.LayerKind) error {
 		return err
 	}
 	f.join(i, true)
-	f.entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: f.H, Format: bf16Format}, false)
-	f.entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: f.H, M: ex.TopK}, true)
-	f.entry(i, plan.RoleExperts, f.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: f.H, Heads: f.mode, HeadDim: f.aligned, KVHeads: f.tp,
-		Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format}, false)
-	f.entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: f.H}, true)
+	f.router(i, router.N, false)
+	f.entry(i, plan.RoleExperts, f.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: f.H, Heads: f.mode | shapeflag.MegaMoE, HeadDim: f.aligned, KVHeads: f.tp,
+		Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: mxfp4Format}, false)
 	f.entry(i, plan.RoleGatedMLP, r, plan.PrimitiveShape{N: up.N / 2, K: f.H, M: f.decodeMax, Format: format}, false)
+	f.addShared(i)
 	return nil
 }
 

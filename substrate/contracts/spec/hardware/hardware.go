@@ -166,6 +166,9 @@ type Chip struct {
 	// (CUDA-core) peak, in TFLOP/s.
 	TF32Peak float64 `yaml:"TFlopsTF32,omitempty"`
 	FP32Peak float64 `yaml:"TFlopsFP32,omitempty"`
+	// SMClockMHz is the highest clock the driver lets an SM run at, in MHz. The datasheet peaks are
+	// rounded, and two parts that share them can run their SMs at different clocks (B200 and B300).
+	SMClockMHz float64 `yaml:"SMClockMHz,omitempty"`
 	// L2CacheMiB is the on-die L2 cache, in MiB.
 	L2CacheMiB float64 `yaml:"L2CacheMiB,omitempty"`
 	// SharedMemoryKiBPerSM is the most shared memory one SM provides (the configurable carve-out's

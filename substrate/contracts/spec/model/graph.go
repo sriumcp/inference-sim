@@ -484,6 +484,9 @@ type Node struct {
 	// stated (SpreadUsed says what is taken), UniformSpread every expert equally likely. A fact of the weights and the text, not of a chip or an
 	// engine: it is measured by counting picks, never fitted to a time.
 	RoutingSpread float64 `yaml:"routing_spread,omitempty"`
+	// RoutingGrowth is g where the spread was counted at several step sizes: a step of T tokens has the spread
+	// RoutingSpread (T/SpreadTokens)^g, since the busiest experts stand out most among few tokens. 0 is not stated (TypicalGrowth).
+	RoutingGrowth float64 `yaml:"routing_growth,omitempty"`
 	// SharedExperts are experts every token passes through, in addition to the
 	// TopK routed ones. They are a distinct cost: their work is dense rather than
 	// routed, so it neither scales with TopK nor contributes to routing imbalance.
@@ -703,9 +706,14 @@ type RopeBlock struct {
 
 const (
 	// TypicalSpread is the median RoutingSpread of the eleven base models whose expert use was counted on a CPU: DeepSeek-V4-Pro
-	// 0.327, gpt-oss-120b 0.33, Qwen3.5 0.37, MiniMax-M3 0.46, MiniMax-M2.5 0.47, Kimi-K2.5 0.51, GLM-5.3 0.637,
+	// 0.305, gpt-oss-120b 0.327, Qwen3.5 0.376, MiniMax-M3 0.46, Kimi-K2.5 0.472, MiniMax-M2.5 0.555, GLM-5.3 0.637,
 	// GLM-5.3-Flash 0.663, GLM-5 0.68, GLM-5.2 0.717, DeepSeek-R1 0.943 (expert_use of each model.yaml). No time was read.
-	TypicalSpread = 0.51
+	TypicalSpread = 0.555
+	// TypicalGrowth is the median RoutingGrowth of the five counted at each step size: Qwen3.5 0.05, gpt-oss-120b 0.05,
+	// MiniMax-M2.5 0.08, DeepSeek-V4-Pro 0.13, Kimi-K2.5 0.15. The others' one number was taken over steps of 4 to 256 tokens.
+	TypicalGrowth = 0.08
+	// SpreadTokens is the step size a RoutingSpread holds at, the geometric mean of those steps.
+	SpreadTokens = 32
 	// UniformSpread, the largest RoutingSpread a graph may state, says every expert is equally likely.
 	UniformSpread = 1000
 	// runExponent is IndependentOfRun's: the median over the picks of six models, counted on a CPU with no serving run read
@@ -732,3 +740,14 @@ func SpreadUsed(stated float64) float64 {
 
 // SpreadMilli is SpreadUsed of the node in thousandths, the integer form shapes and cache keys carry (0: uniform).
 func (n *Node) SpreadMilli() int { return int(math.Round(SpreadUsed(n.RoutingSpread) * 1000)) }
+
+// GrowthMilli is the node's RoutingGrowth in thousandths, the typical one where none is stated; 0 under uniform use.
+func (n *Node) GrowthMilli() int {
+	switch {
+	case n.SpreadMilli() == 0:
+		return 0
+	case n.RoutingGrowth == 0:
+		return int(math.Round(TypicalGrowth * 1000))
+	}
+	return int(math.Round(n.RoutingGrowth * 1000))
+}

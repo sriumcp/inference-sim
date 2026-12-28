@@ -186,7 +186,11 @@ func Resolve(in PoolInput) (*config.Resolved, error) {
 	if err != nil {
 		return nil, err
 	}
-	return config.Resolve(config.Input{Args: args, Chip: chip, Model: facts})
+	rel, err := ReleaseOf(in)
+	if err != nil {
+		return nil, err
+	}
+	return config.Resolve(config.Input{Args: args, Chip: chip, Model: facts, Release: &rel})
 }
 
 func asInt(v any) (int, bool) {
@@ -235,7 +239,7 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		}
 	}
 	if layered {
-		rel, build, err := releaseOf(in)
+		rel, err := ReleaseOf(in)
 		if err != nil {
 			return nil, err
 		}
@@ -243,7 +247,9 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 			return nil, err
 		}
 		stateAllReduceBuild(&low.Plan, rel.AllReduceBuild)
-		low.Plan.Host.Build = build
+		ends := func(l *plan.LoweredLayer) plan.LaunchEnds { return endsOf(l, rel) }
+		plan.LinkLaunches(low.Plan.Forward, ends)
+		plan.LinkLaunches(low.Plan.DraftLayers, ends)
 		// A block drafter's head samples inside its captured pass, and one fused kernel accepts its block into buffers made
 		// beforehand (dflash_worker_v2.py _next_accept_bonus_buffers), so only a drafter of one pass a token settles so.
 		low.Plan.Drafts.SettlesOnDevice = low.Plan.Drafts.Chain > 0 && !draftsBlock(&res.Args)
@@ -298,21 +304,11 @@ func draftExtendAttention(a *config.ServerArgs) string {
 
 // ReleaseOf is what the release the pool's engine block names runs where the pin runs something else.
 func ReleaseOf(in PoolInput) (config.Release, error) {
-	rel, _, err := releaseOf(in)
-	return rel, err
-}
-
-// releaseOf is ReleaseOf with the build's name, the pin's own where the block names none.
-func releaseOf(in PoolInput) (config.Release, string, error) {
 	_, name, err := argsAndBuild(in)
 	if err != nil {
-		return config.Release{}, "", err
+		return config.Release{}, err
 	}
-	rel, err := config.ReleaseOf(name)
-	if name == "" {
-		name = blissglang.Upstream.Tag
-	}
-	return rel, blissglang.Kind + "-" + name, err
+	return config.ReleaseOf(name)
 }
 
 // Lower is Pool over arguments already resolved, for a pool with no separate drafter checkpoint.

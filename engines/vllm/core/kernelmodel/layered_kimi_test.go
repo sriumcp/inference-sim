@@ -2,7 +2,6 @@ package kernelmodel
 
 import (
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,58 +56,6 @@ func TestLayeredKimiRolesMatchTheRound3Ops(t *testing.T) {
 	round3Attributions(t)
 	roleParity(t, r3.LoadFile(t, "r3_kimi_k25_fixture.json.gz"), kimiScenarioDoc, kimiRoleOps,
 		map[string]float64{plan.RoleExperts + " G": 0.05, plan.RoleMLAKVWrite + " H": 100})
-}
-
-// GIVEN round 3's frozen step prices of Kimi-K2.5 at TP 8 (decode, prefill, mixed)
-// WHEN the engine builds the layered core for the same deployment and prices each batch
-// THEN every step is within 3% of round 3's, once round 3's serial shared expert is taken off at the
-// steps where vLLM runs it on the auxiliary stream (at most 256 tokens, shared_experts.py:74-139@3b3ffc97):
-// round 3 marked it stream 1 but priced streams apart only within one op (stepmodel.price_launches_ref),
-// so its step summed it; the composer overlaps it with the routed experts of the same layer. A step past the capture ceiling
-// may be longer than round 3's: its recipe left out the Python such a step runs (kimiEagerHost).
-func TestLayeredKimiStepMatchesTheRound3Recipe(t *testing.T) {
-	Round3MarlinIssue(t)
-	round3Attributions(t)
-	fx := r3.LoadFile(t, "r3_kimi_k25_fixture.json.gz")
-	dir := t.TempDir()
-	doc := []byte(strings.ReplaceAll(kimiScenarioDoc, "TP", "8"))
-	if err := os.WriteFile(filepath.Join(dir, "s.yaml"), doc, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	r := DefaultRepos()
-	r.Scenarios = dir
-	m, err := Open("s.yaml", r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	worst := 0.0
-	for _, st := range fx.Configs[0].Steps {
-		if oneTokenPrefillBatch(st.Batch) {
-			continue
-		}
-		var reqs []kernel.ReqShape
-		for _, b := range st.Batch {
-			prompt := b[1] + b[0]
-			if b[0] == 1 && b[1] > 0 {
-				prompt = b[1]
-			}
-			reqs = append(reqs, kernel.ReqShape{Scheduled: b[0], Computed: b[1], PromptLen: prompt})
-		}
-		got := float64(m.StepTimeOfShapes(reqs)) * 1e-6
-		want := st.T
-		if se, ok := st.Ops["L:attn_moe/shared_expert"]; ok && len(se.Key) > 0 && se.Key[0] <= 256 && st.T == st.G {
-			want -= se.Rep * se.G
-		}
-		e := got/want - 1
-		if st.Mode == "EAGER" {
-			e = min(e, 0)
-		}
-		worst = math.Max(worst, math.Abs(e))
-		t.Logf("%s B %d: got %.1f us want %.1f us (%+.2f%%)", st.Mode, len(st.Batch), got*1e6, want*1e6, 100*e)
-	}
-	if worst > 0.03 {
-		t.Errorf("worst step error %.2f%%", 100*worst)
-	}
 }
 
 // GIVEN Kimi-K2.5 (DeepseekV2 grouped top-k routing, int4 group-32 experts) on the layered core

@@ -101,6 +101,9 @@ func Graph(s *motif.Shape) float64 {
 // Cdiv is the ceiling of a / b for positive b.
 func Cdiv(a, b int64) int64 { return (a + b - 1) / b }
 
+// Ratio is a / b.
+func Ratio(a, b int64) float64 { return float64(a) / float64(b) }
+
 // readers are the kernels whose motif reads compiled facts (registers, shared memory, stages):
 // for them Layer 2 must hold an entry.
 var readers = map[facts.KernelID]bool{}

@@ -1,5 +1,6 @@
 """sm_90 code of triton_kernels v3.5.1's Hopper MXFP4 k-loop (_matmul_ogs.py:262-346, the HOPPER_VALUE path).
-usage: python k.py <site dir with triton 3.5> <triton_kernels dir> <out dir>"""
+Every launch argument is marked a multiple of 16, as triton_kernels' own launches of gpt-oss (hidden 2880, inter 5760) make them.
+usage: python triton_ogs_kloop.py <site dir with triton 3.5> <triton_kernels dir> <out dir>"""
 import sys
 sys.path.insert(0,sys.argv[1]); sys.path.insert(0,sys.argv[2])
 import triton, triton.language as tl
@@ -25,5 +26,5 @@ def kern(X, W, S, Y, G, K, sx, sw, ss, sy, BM: tl.constexpr, BN: tl.constexpr, B
     tl.store(Y+om[:,None]*sy+on[None,:],acc.to(tl.bfloat16))
 sig={'X':'*bf16','W':'*u8','S':'*u8','Y':'*bf16','G':'*i32','K':'i32','sx':'i32','sw':'i32','ss':'i32','sy':'i32'}
 for BM in(16,32,64,128):
-    r=triton.compile(ASTSource(fn=kern,signature={**sig,'BM':'constexpr','BN':'constexpr','BK':'constexpr'},constexprs={'BM':BM,'BN':256,'BK':128}),target=GPUTarget('cuda',90,32),options={'num_warps':8,'num_stages':3})
+    r=triton.compile(ASTSource(fn=kern,signature={**sig,'BM':'constexpr','BN':'constexpr','BK':'constexpr'},constexprs={'BM':BM,'BN':256,'BK':128},attrs={(i,):[['tt.divisibility',16]] for i in (0,1,2,3,4,5,6,7,8,9)}),target=GPUTarget('cuda',90,32),options={'num_warps':8,'num_stages':3})
     open(sys.argv[3]+'/%d.cubin'%BM,'wb').write(r.asm['cubin']); print(BM,r.asm['ptx'].count('wgmma.mma'),r.asm['ptx'].count(' mma.sync'))

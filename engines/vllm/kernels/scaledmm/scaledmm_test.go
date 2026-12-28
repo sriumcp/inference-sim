@@ -1,6 +1,14 @@
 package scaledmm
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+)
 
 // GIVEN the sm90 scaled_mm dispatch (scaled_mm_sm90_fp8_dispatch.cuh:318-349@3b3ffc97)
 // WHEN a problem crosses each of its thresholds by one row or column
@@ -23,6 +31,40 @@ func TestSelectThresholds(t *testing.T) {
 		}
 		if got.Swap != (c.m <= 64) {
 			t.Errorf("m %d: swap %v", c.m, got.Swap)
+		}
+	}
+}
+
+// GIVEN the per-token FP8 product, whose tiles of 128 rows are handed out two at a time (a cluster of 2 x 1)
+// WHEN the rows grow from one cluster's to the next one's
+// THEN the tensor cores' work steps at each cluster, not at each tile, and the bytes read grow with every row.
+func TestATileIsComputedWithItsWholeCluster(t *testing.T) {
+	cost := func(m int64) motif.Work {
+		s := motif.Shape{M: m, N: 4096, K: 4096, In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: motifs.FlagGraph}
+		c, err := Rule(&dispatch.Query{Row: facts.Row{Library: Row.Library, Variant: Row.Variant}, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: s}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := motifs.Coster{}.Cost(c.Instance(), s, motif.Load{}, facts.KernelFacts{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	products := func(m int64) float64 { w := cost(m); return w.Units * w.TCFP8 }
+	for clusters := int64(1); clusters <= 5; clusters++ {
+		first, last := 256*(clusters-1)+1, 256*clusters
+		if clusters == 1 {
+			first = 129 // fewer rows take another configuration
+		}
+		if a, b := products(first), products(last); a != b {
+			t.Errorf("%d rows cost %g operations, %d rows %g", first, a, last, b)
+		}
+		if a, b := products(last), products(last+1); a*float64(clusters+1) != b*float64(clusters) {
+			t.Errorf("%d rows cost %g operations, %d rows %g", last, a, last+1, b)
+		}
+		if a, b := cost(first).HBM, cost(last).HBM; a >= b {
+			t.Errorf("%d rows read %g bytes, %d rows %g", first, a, last, b)
 		}
 	}
 }

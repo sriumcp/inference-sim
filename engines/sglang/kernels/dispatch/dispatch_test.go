@@ -147,15 +147,21 @@ func TestEachReleaseRunsItsOwnCustomAllReduce(t *testing.T) {
 
 // GIVEN the 4-bit linear's row as the pin states it and as a release up to v0.5.11 does
 // WHEN the same linear is dispatched
-// THEN they run different builds of the kernel, for NVFP4 and MXFP8 weights alike.
-func TestTheFP4LinearRunsTheBuildItsRowStates(t *testing.T) {
+// THEN both builds run one pipeline, for NVFP4 and MXFP8 weights alike, and the pin's alone is launched as a dependent of the
+// quantizer before it, as the CuTe DSL build is and the CUTLASS one is not.
+func TestTheFP4LinearRunsOnePipelineInEitherBuild(t *testing.T) {
 	r := Set(ncclMarker).ByRow[RowFP4Linear]
 	for _, in := range []plan.Dtype{plan.DtypeNVFP4, plan.DtypeFP8} {
-		q := &dispatch.Query{Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: motif.Shape{M: 1, N: 1536, K: 6144, In: in, Out: plan.DtypeBF16}}}
+		q := &dispatch.Query{Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: motif.Shape{M: 1, N: 1536, K: 6144, In: in, Out: plan.DtypeBF16}}, Ctx: dispatch.Ctx{SMs: 148}}
+		q.Row.Version = "0.7.4"
 		pin := choose(t, r, q)
-		q.Row.Version = CutlassFP4
-		if old := choose(t, r, q); old.Kernel != gemm.KernelFP4Linear || old == pin {
+		q.Row.Version = "cutlass"
+		old := choose(t, r, q)
+		if old.Kernel != gemm.KernelFP4Linear || pin.Kernel != gemm.KernelFP4Linear {
 			t.Errorf("%s: %+v, the pin %+v", in, old, pin)
+		}
+		if old.Algo&gemm.AlgoLinked != 0 || pin.Algo&gemm.AlgoLinked == 0 {
+			t.Errorf("%s: dependent launches: old %+v, pin %+v", in, old, pin)
 		}
 	}
 }

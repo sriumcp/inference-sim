@@ -92,6 +92,8 @@ type Identity struct {
 type ExpertUse struct {
 	// RoutingSpread is Node.RoutingSpread of every routed node.
 	RoutingSpread float64 `yaml:"routing_spread"`
+	// RoutingGrowth is Node.RoutingGrowth of every routed node, where the picks were counted at several step sizes.
+	RoutingGrowth float64 `yaml:"routing_growth,omitempty"`
 	// Weights is the checkpoint the text ran through, as repository@revision. It may be another
 	// precision of this model: rounding the weights hardly moves the routers. A measurement that
 	// did not keep the revision says so with the word unrecorded.
@@ -109,9 +111,15 @@ var (
 	datePattern       = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 )
 
+// validGrowth is whether g is a RoutingGrowth: at 1 the experts even out as fast as tokens arrive.
+func validGrowth(g float64) bool { return g >= 0.001 && g <= 1 }
+
 func (e *ExpertUse) validate(p *validate.Problems) {
 	if !(e.RoutingSpread >= 0.001 && e.RoutingSpread <= 1000) {
 		p.Field("expert_use.routing_spread", "%v is not in [0.001, 1000]", e.RoutingSpread)
+	}
+	if e.RoutingGrowth != 0 && !validGrowth(e.RoutingGrowth) {
+		p.Field("expert_use.routing_growth", "%v is not in [0.001, 1]", e.RoutingGrowth)
 	}
 	if !checkpointPattern.MatchString(e.Weights) {
 		p.Field("expert_use.weights", "%q is not repository@revision, with a 40-digit revision or the word unrecorded", e.Weights)

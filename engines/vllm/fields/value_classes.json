@@ -21277,17 +21277,33 @@
    "value_classes": {
     "type": "enumerated",
     "values": [
+     "cutlass-linears",
      "deepseek-v4-v0.20",
      "deepseek-v4-v0.21",
+     "deepseek-v4-v0.22",
+     "deepseek-v4-v0.23",
      "deepseek-v4-v0.26",
      "flashinfer-0.6.8",
+     "gpt-oss-v0.12-fused",
      "gpt-oss-v0.16",
+     "gpt-oss-v0.16-fused",
      "kimi-k2-v0.16",
+     "kimi-k2-v0.16-fused",
+     "kimi-k2-v0.19",
+     "kimi-k2-v0.20",
+     "kimi-k2-v0.22",
+     "linears-flashinfer-0.6.12",
+     "linears-flashinfer-0.6.13",
+     "linears-flashinfer-0.6.14",
+     "linears-flashinfer-0.6.15",
+     "linears-flashinfer-0.6.16",
+     "llama-v0.12-fused",
      "llama-v0.16",
      "minimax-m2-v0.16",
      "minimax-m2-v0.20",
      "minimax-m2-v0.22",
      "minimax-m2-v0.22-qk",
+     "minimax-m2-v0.23",
      "minimax-m2-v0.25",
      "minimax-m3-0611",
      "minimax-m3-0618",
@@ -21298,17 +21314,33 @@
      "triton-kernels-v3.6.0-rebuild"
     ],
     "covered": [
+     "cutlass-linears",
      "deepseek-v4-v0.20",
      "deepseek-v4-v0.21",
+     "deepseek-v4-v0.22",
+     "deepseek-v4-v0.23",
      "deepseek-v4-v0.26",
      "flashinfer-0.6.8",
+     "gpt-oss-v0.12-fused",
      "gpt-oss-v0.16",
+     "gpt-oss-v0.16-fused",
      "kimi-k2-v0.16",
+     "kimi-k2-v0.16-fused",
+     "kimi-k2-v0.19",
+     "kimi-k2-v0.20",
+     "kimi-k2-v0.22",
+     "linears-flashinfer-0.6.12",
+     "linears-flashinfer-0.6.13",
+     "linears-flashinfer-0.6.14",
+     "linears-flashinfer-0.6.15",
+     "linears-flashinfer-0.6.16",
+     "llama-v0.12-fused",
      "llama-v0.16",
      "minimax-m2-v0.16",
      "minimax-m2-v0.20",
      "minimax-m2-v0.22",
      "minimax-m2-v0.22-qk",
+     "minimax-m2-v0.23",
      "minimax-m2-v0.25",
      "minimax-m3-0611",
      "minimax-m3-0618",
@@ -21324,17 +21356,33 @@
     "classes": [
      {
       "values": [
+       "cutlass-linears",
        "deepseek-v4-v0.20",
        "deepseek-v4-v0.21",
+       "deepseek-v4-v0.22",
+       "deepseek-v4-v0.23",
        "deepseek-v4-v0.26",
        "flashinfer-0.6.8",
+       "gpt-oss-v0.12-fused",
        "gpt-oss-v0.16",
+       "gpt-oss-v0.16-fused",
        "kimi-k2-v0.16",
+       "kimi-k2-v0.16-fused",
+       "kimi-k2-v0.19",
+       "kimi-k2-v0.20",
+       "kimi-k2-v0.22",
+       "linears-flashinfer-0.6.12",
+       "linears-flashinfer-0.6.13",
+       "linears-flashinfer-0.6.14",
+       "linears-flashinfer-0.6.15",
+       "linears-flashinfer-0.6.16",
+       "llama-v0.12-fused",
        "llama-v0.16",
        "minimax-m2-v0.16",
        "minimax-m2-v0.20",
        "minimax-m2-v0.22",
        "minimax-m2-v0.22-qk",
+       "minimax-m2-v0.23",
        "minimax-m2-v0.25",
        "minimax-m3-0611",
        "minimax-m3-0618",
@@ -21354,17 +21402,33 @@
      }
     ],
     "enumeration": [
+     "cutlass-linears",
      "deepseek-v4-v0.20",
      "deepseek-v4-v0.21",
+     "deepseek-v4-v0.22",
+     "deepseek-v4-v0.23",
      "deepseek-v4-v0.26",
      "flashinfer-0.6.8",
+     "gpt-oss-v0.12-fused",
      "gpt-oss-v0.16",
+     "gpt-oss-v0.16-fused",
      "kimi-k2-v0.16",
+     "kimi-k2-v0.16-fused",
+     "kimi-k2-v0.19",
+     "kimi-k2-v0.20",
+     "kimi-k2-v0.22",
+     "linears-flashinfer-0.6.12",
+     "linears-flashinfer-0.6.13",
+     "linears-flashinfer-0.6.14",
+     "linears-flashinfer-0.6.15",
+     "linears-flashinfer-0.6.16",
+     "llama-v0.12-fused",
      "llama-v0.16",
      "minimax-m2-v0.16",
      "minimax-m2-v0.20",
      "minimax-m2-v0.22",
      "minimax-m2-v0.22-qk",
+     "minimax-m2-v0.23",
      "minimax-m2-v0.25",
      "minimax-m3-0611",
      "minimax-m3-0618",
@@ -21377,6 +21441,11 @@
     "relations": [],
     "sites": [],
     "stated": [
+     {
+      "value": "cutlass-linears",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
      {
       "value": "deepseek-v4-v0.20",
       "trace": "core/engineconfig/builds_test.go",
@@ -21403,7 +21472,77 @@
       "reviewed": true
      },
      {
+      "value": "linears-flashinfer-0.6.12",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "linears-flashinfer-0.6.13",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "linears-flashinfer-0.6.14",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "linears-flashinfer-0.6.15",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "linears-flashinfer-0.6.16",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "deepseek-v4-v0.22",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "deepseek-v4-v0.23",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "gpt-oss-v0.16-fused",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "gpt-oss-v0.12-fused",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "llama-v0.12-fused",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "kimi-k2-v0.16-fused",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
       "value": "kimi-k2-v0.16",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "kimi-k2-v0.19",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "kimi-k2-v0.20",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "kimi-k2-v0.22",
       "trace": "core/engineconfig/builds_test.go",
       "reviewed": true
      },
@@ -21429,6 +21568,11 @@
      },
      {
       "value": "minimax-m2-v0.22-qk",
+      "trace": "core/engineconfig/builds_test.go",
+      "reviewed": true
+     },
+     {
+      "value": "minimax-m2-v0.23",
       "trace": "core/engineconfig/builds_test.go",
       "reviewed": true
      },

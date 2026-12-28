@@ -17,6 +17,9 @@ import (
 // WideDeepGEMM is the version a row states for the DeepGEMM the wheel sglang-kernel 0.4.2 carried.
 const WideDeepGEMM = deepgemm.WavesVersion
 
+// SerialDeepGEMM is the version a row states where the release leaves DeepGEMM's dependent launches off (config.Release.SerialDeepGEMM).
+const SerialDeepGEMM = deepgemm.SerialVersion
+
 var (
 	// RowGroupedDeepGEMM is DeepGEMM's grouped GEMM (moe_runner_backend deep_gemm).
 	RowGroupedDeepGEMM = rules.RowKey{Library: "sgl-deep-gemm", Variant: "m_grouped_fp8_gemm[jit]"}

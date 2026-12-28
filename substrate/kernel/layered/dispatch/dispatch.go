@@ -65,6 +65,8 @@ type Ctx struct {
 	Launch  plan.Launch
 	SMs     int32
 	Options uint64
+	// Capability is the chip's compute capability, its major number (0: not stated).
+	Capability int32
 }
 
 // Query is one dispatch question: the kernel_impls row the problem runs, the problem and the
@@ -91,10 +93,13 @@ type BoundEnv interface {
 	PriceUnder(inst facts.Instance, limit float64) (motif.Priced, bool, error)
 	// Contenders are the candidates of a problem like the query's that can win at any M of r:
 	// cands less those that range (a motif's works at every M between, as field bounds) and the prices
-	// θ gives show dearer than another at every such M. They keep cands' order and are remembered, so
-	// cands, given the problem's depth K, is called once for each geometry and range. False where prices cannot be bounded.
-	Contenders(r Range, cands func(k int64, dst []facts.Instance) []facts.Instance, bound RangeFunc) ([]facts.Instance, bool, error)
+	// θ gives show dearer than another at every such M; floor spares it those that need no pricing. They keep cands' order and are remembered, so
+	// cands is called once for each geometry and octave of M. False where prices cannot be bounded.
+	Contenders(r Range, cands Candidates, floor Floor, bound RangeFunc) ([]facts.Instance, bool, error)
 }
+
+// Candidates appends to dst the candidates of a problem of shape s that can win at some M from s.M to hi.
+type Candidates func(s *motif.Shape, hi int64, dst []facts.Instance) []facts.Instance
 
 // Range is the values of M from Lo to Hi, the Index-th of the ranges that part them.
 type Range struct {
@@ -112,6 +117,15 @@ func RangeOf(m int64) Range {
 	top := m >> low
 	return Range{Index: low<<(rangeBits-1) + int(top), Lo: top << low, Hi: (top+1)<<low - 1}
 }
+
+// Octave is the range of the values of M as long in bits as r's, which holds r.
+func (r Range) Octave() Range {
+	n := bits.Len64(uint64(r.Lo))
+	return Range{Index: n, Lo: 1 << (n - 1), Hi: 1<<n - 1}
+}
+
+// Floor is a time in seconds, cheap to compute, that a candidate surely takes at every M from s.M on; 0 is none known.
+type Floor func(inst facts.Instance, s *motif.Shape, env *motif.Env) float64
 
 // RangeFunc is a motif's launches at shape s for every M from s.M to hi: each launch's fields lie
 // between those of the same launch of los and his, which it appends to the two slices given.

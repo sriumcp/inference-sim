@@ -22,9 +22,11 @@ import (
 	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	mgemm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
@@ -56,13 +58,14 @@ const bf16 int64 = 2
 // Operations per element of the streaming launches round 3 states: the concats and copies 1, the
 // RMSNorms 5, silu-and-mul 4 and 1 SFU, the merge of states 6 and 1 SFU.
 const (
-	ccCopy  = 1
-	ccNorm  = 5
-	ccAct   = 4
-	sfuAct  = 1
-	ccMerge = 6
-	sfuMrg  = 1
-	lseF32  = 8 // the two fp32 LSEs read per (token, head) by the merge
+	ccCopy   = 1
+	ccRotate = 4 // misc.rotary's
+	ccNorm   = 5
+	ccAct    = 4
+	sfuAct   = 1
+	ccMerge  = 6
+	sfuMrg   = 1
+	lseF32   = 8 // the two fp32 LSEs read per (token, head) by the merge
 )
 
 func rowOf(o *forward.Lowerer, r [2]string) (facts.RowID, error) { return o.RowFor(r[0], r[1]) }
@@ -135,6 +138,7 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 		return dst, err
 	}
 	bd, td, sd := int64(s.Decodes.Count), int64(s.Decodes.Count), s.Decodes.Context
+	longest := int64(s.Decodes.Longest)
 	var bp, pp, cp int64
 	eagerMHA := qv && s.Launch == plan.LaunchEager && l.Shape.Format.PayloadBits > 0
 	prefill := s.Prefill
@@ -144,15 +148,17 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 	// (trtllm_mla_backend.py forward_extend). Verifies beside a prefill are vLLM's, whose threshold decides them.
 	if n, w, listed := forward.VerifiesOf(s); n > 0 && listed == len(prefill) {
 		bd, td, sd = bd+n, td+n*w, sd+int64(s.Verifies.Context)
+		longest = max(longest, int64(s.Verifies.Longest))
 		for _, r := range prefill {
 			sd += int64(r.Computed + r.Scheduled)
+			longest = max(longest, int64(r.Computed+r.Scheduled))
 		}
 		prefill = nil
 	}
 	for _, r := range prefill {
 		n, c := int64(r.Scheduled), int64(r.Computed)
 		if n <= g.reorder && !eagerMHA {
-			bd, td, sd = bd+1, td+n, sd+c+n
+			bd, td, sd, longest = bd+1, td+n, sd+c+n, max(longest, c+n)
 			continue
 		}
 		if qv && !eagerMHA {
@@ -195,10 +201,14 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 			f |= mm.FlagSplitCap
 		}
 		dst = append(dst, bmm(cb, tok, g.lat, g.nope, g.hl, gf))
-		if !qv {
+		if l.Shape.Experts&shapeflag.JoinsQuery != 0 {
+			whole := el + tok*g.hl*g.lat
+			dst = append(dst, ew(at, whole, whole*bf16, whole, ccCopy+ccRotate, 0, gf))
+		} else if !qv {
 			dst = append(dst, ew(at, el, el*bf16, el*bf16, ccCopy, 0, gf))
 		}
-		dst = append(dst, attn(fa, motif.Shape{Batch: bd, M: q, K: ctx, N: g.lat, Groups: g.hl<<16 | 1, In: l.Shape.Dtype, Flags: f}))
+		dst = append(dst, attn(fa, motif.Shape{Batch: bd, M: q, K: ctx, Wide: [3]int64{1: longest}, N: g.lat, Groups: g.hl<<16 | 1, In: l.Shape.Dtype, Flags: f,
+			Linked: gf != 0 && l.Shape.Experts&shapeflag.LinkedDecode != 0}))
 		if qv && gf == 0 {
 			ol := tok * g.hl * g.lat
 			dst = append(dst, ew(at, ol, ol*bf16, ol*bf16, ccCopy, 0, 0))
@@ -303,7 +313,10 @@ func gatedMLP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 		if dst, err = linear.FP8GEMM(o, linear.FP8Row(o), t, h, i, gf, append(dst, act)); err != nil {
 			return dst, err
 		}
-	} else if in := linear.FusedInput(l.Shape.Format); in != "" {
+	} else if in := linear.FusedInput(l.Shape.Format); in != "" && l.Shape.Heads == shapeflag.FusedActivation {
+		dst = linear.Fused(o, l, in, t, 2*i, h, gf|mgemm.FlagFusedActivation, dst)
+		dst = linear.Fused(o, l, in, t, h, i, gf|mgemm.FlagQuantizedInput, dst)
+	} else if in != "" {
 		dst = append(linear.Fused(o, l, in, t, 2*i, h, gf, dst), act)
 		dst = linear.Fused(o, l, in, t, h, i, gf, dst)
 	} else {

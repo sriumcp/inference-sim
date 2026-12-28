@@ -245,9 +245,12 @@ func (p *parity) check(t *testing.T, tag string, h *r3.Harness, me *motif.Env, g
 // WHEN the experts entry on the matmul_ogs row is lowered (Layer 5), the engine's rules choose
 // (Layer 4: opt_flags) and the motifs cost the choice (Layer 3)
 // THEN the eight launches match round 3's field by field to 1e-9, the routing and reduction at
-// every key, and with them the op's (G, H) at the fixture's θ at one token. The two matmul_ogs are not compared:
-// round 3 guessed their dequantisation, and trtform.TritonExperts now measures them (oai_test.go).
+// every key, and with them the op's (G, H) at the fixture's θ at one token, on round 3's launches and guessed
+// dequantisation (TritonMeasured off); oai_test.go checks the counts that replaced both.
 func TestOAIExpertsMatchRound3(t *testing.T) {
+	was := mm.TritonMeasured
+	mm.TritonMeasured = false
+	t.Cleanup(func() { mm.TritonMeasured = was })
 	fx := r3.Load(t)
 	c0 := layeredtest.Chip(t)
 	me := &motif.Env{Chip: c0, SMs: c0.SMCount}

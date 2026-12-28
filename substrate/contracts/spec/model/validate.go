@@ -511,6 +511,9 @@ func (n Node) validate(p *validate.Problems, at string) {
 		!(n.RoutingSpread >= 0.001 && n.RoutingSpread <= 1000)) {
 		p.Field(at+".routing_spread", "a routed grouped_gemm's expert-use spread, in [0.001, 1000]")
 	}
+	if n.RoutingGrowth != 0 && (n.RoutingSpread == 0 || !validGrowth(n.RoutingGrowth)) {
+		p.Field(at+".routing_growth", "the growth of a stated routing_spread, in [0.001, 1]")
+	}
 
 	switch n.Op {
 	case OpGEMM:

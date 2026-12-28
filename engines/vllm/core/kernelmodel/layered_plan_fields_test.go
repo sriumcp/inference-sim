@@ -183,7 +183,8 @@ func TestEachHostActionCountMovesTheLayeredPrice(t *testing.T) {
 // among them, naming Layer 5; moving the final norm to the rotary role changes the price, and an
 // unknown role is refused by Layer 5 (Role); marking the KV write Eager adds the attention split
 // ops' host work and takes the launch out of the graph, so the step never costs less and a
-// host-bound decode costs more (Eager); and rows built for another architecture are not priced
+// host-bound decode costs more (Eager); launching the experts as dependents of the kernel before
+// them, in steps of up to 64 tokens, lowers those steps and leaves a longer one alone (Linked); and rows built for another architecture are not priced
 // with sm_90's dispatch rules (KernelImpl.Arch).
 func TestEachForwardEntryFieldMovesTheLayeredPrice(t *testing.T) {
 	t.Setenv("BLIS_CATALOG", layeredtest.UniformCatalog(t))
@@ -244,6 +245,21 @@ func TestEachForwardEntryFieldMovesTheLayeredPrice(t *testing.T) {
 		}
 		if got[0] <= base[0] {
 			t.Errorf("single decode: %.3f us with the KV write eager, %.3f us graphed", got[0]*1e6, base[0]*1e6)
+		}
+	})
+	t.Run("Linked", func(t *testing.T) {
+		got := mustPrice(t, m, func(p *plan.PoolPlan) {
+			if eachEntry(p, plan.RoleExperts, func(l *plan.LoweredLayer) { l.Linked = 64 }) == 0 {
+				t.Fatal("no experts")
+			}
+		}, steps...)
+		for i := range base[:2] {
+			if got[i] >= base[i] {
+				t.Errorf("step %d: %.3f us with the experts launched as dependents, %.3f us without", i, got[i]*1e6, base[i]*1e6)
+			}
+		}
+		if got[2] != base[2] {
+			t.Errorf("a prefill of 2,048 tokens: %.3f us, %.3f us without; only steps of up to 64 tokens launch dependents", got[2]*1e6, base[2]*1e6)
 		}
 	})
 	t.Run("KernelImpl.Arch", func(t *testing.T) {
@@ -328,7 +344,7 @@ func TestEachEagerHostTermFieldMovesTheLayeredPrice(t *testing.T) {
 		t.Fatal("the NONE variant did not apply")
 	}
 	m := openDSV4(t, doc)
-	dec, pre := uniformDecodes(4, 2000), prefills(8, 64)
+	dec, pre := uniformDecodes(4, 2000), prefills(8, 8)
 	base := mustPrice(t, m, nil, dec, pre)
 	none := mustPrice(t, m, func(p *plan.PoolPlan) {
 		if eachEntry(p, plan.RoleEagerHost, func(l *plan.LoweredLayer) { l.EagerHost = nil }) == 0 {

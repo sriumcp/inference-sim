@@ -44,7 +44,7 @@ pools:
 func TestLayeredMiniMaxEPRolesMatchTheRound3Ops(t *testing.T) {
 	round3Cublas(t)
 	roleParity(t, r3.LoadFile(t, "r3_minimax_m25_ep8_fixture.json.gz"), minimaxEPScenarioDoc, minimaxRoleOps,
-		map[string]float64{plan.RoleExperts + " G": 0.18, plan.RoleExperts + " H": 0.10, plan.RoleGateFP32 + " G": 0.10})
+		map[string]float64{plan.RoleExperts + " G": 0.18, plan.RoleExperts + " H": 0.10, plan.RoleKVWrite + " H": eagerAttentionBar, plan.RoleGateFP32 + " G": 0.10})
 }
 
 func openEP(t *testing.T, doc string) *Model {

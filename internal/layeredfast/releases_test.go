@@ -58,7 +58,8 @@ func prefillStep(k *latencykernel.Layered, dp, tokens int) float64 {
 }
 
 // vLLM fused more of DeepSeek-V4's layer with each release from v0.20: an older layer launches everything the newer one
-// does and more, so no step of it is faster.
+// does and more, so no step of it is faster than the pin's. Between v0.20 and v0.21 that holds for the small steps alone:
+// v0.21.0 leaves FlashInfer's start-up tuning off, so its experts take the untuned tile at a large step.
 func TestOlderDeepSeekV4LayersAreNoFaster(t *testing.T) {
 	builds := []string{", vllm_build: deepseek-v4-v0.20", ", vllm_build: deepseek-v4-v0.21", ""}
 	var ks []*latencykernel.Layered
@@ -67,8 +68,8 @@ func TestOlderDeepSeekV4LayersAreNoFaster(t *testing.T) {
 	}
 	for _, n := range []int{1, 8, 16, 17, 64, 512} {
 		old, mid, pin := decodeStep(ks[0], 1, n, 2000), decodeStep(ks[1], 1, n, 2000), decodeStep(ks[2], 1, n, 2000)
-		if !(old >= mid && mid > pin) {
-			t.Errorf("%d decoders: a step takes %.3f ms at v0.20, %.3f at v0.21 and %.3f at the pin; it must not rise", n, old, mid, pin)
+		if old <= pin || mid <= pin || n <= 64 && old < mid {
+			t.Errorf("%d decoders: a step takes %.3f ms at v0.20, %.3f at v0.21 and %.3f at the pin; neither may beat the pin, nor v0.20 beat v0.21 at a small step", n, old, mid, pin)
 		}
 	}
 	for _, n := range []int{128, 2048, 8192} {

@@ -67,7 +67,7 @@ func (c *Chip) Validate() *validate.Problems {
 		name string
 		v    float64
 	}{
-		{"TFlopsTF32", c.TF32Peak}, {"TFlopsFP32", c.FP32Peak}, {"L2CacheMiB", c.L2CacheMiB},
+		{"TFlopsTF32", c.TF32Peak}, {"TFlopsFP32", c.FP32Peak}, {"SMClockMHz", c.SMClockMHz}, {"L2CacheMiB", c.L2CacheMiB},
 		{"SharedMemoryKiBPerSM", c.SharedMemoryKiBPerSM}, {"RegistersPerSM", float64(c.RegistersPerSM)},
 		{"SharedMemoryBytesPerClockPerSM", float64(c.SharedMemoryBytesPerClockPerSM)},
 	} {

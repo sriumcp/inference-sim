@@ -7,12 +7,13 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest/r3"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 )
 
 // oaiPrice is the device time, in microseconds, of gpt-oss-120b's experts on matmul_ogs for tokens at tp.
 func oaiPrice(t *testing.T, tokens float64, tp int) float64 { return oaiLibraryPrice(t, tokens, tp, 0) }
 
-// oaiLibraryPrice is oaiPrice on a triton_kernels version: 0 the pin's v3.5.1, experts.OAILibrary36 v3.6.0.
+// oaiLibraryPrice is oaiPrice on a triton_kernels version: 0 the pin's, else shapeflag's OAI bits.
 func oaiLibraryPrice(t *testing.T, tokens float64, tp, library int) float64 {
 	c := layeredtest.Chip(t)
 	me := &motif.Env{Chip: c, SMs: c.SMCount}
@@ -44,12 +45,36 @@ func TestTritonExpertsHaveTheMeasuredShape(t *testing.T) {
 	within("tp 1 over tp 2 at 8192 tokens", oaiPrice(t, 8192, 1)/oaiPrice(t, 8192, 2), 1.7, 2.1)
 }
 
-// GIVEN the same experts WHEN the engine's release built triton_kernels v3.6.0 THEN each layer costs about 20 us more at
-// small batches (two launches) and about 11% more at large ones.
-func TestTritonExpertsOfVersion36CostMore(t *testing.T) {
-	small := oaiLibraryPrice(t, 1, 1, shapeflag.OAILibrary36) - oaiPrice(t, 1, 1)
-	large := oaiLibraryPrice(t, 65536, 1, shapeflag.OAILibrary36) / oaiPrice(t, 65536, 1)
-	if small < 20 || small > 32 || large < 1.08 || large > 1.14 {
-		t.Errorf("v3.6.0 over v3.5.1: %.1f us at one token, want 20 to 32; ratio %.3f at 65536, want 1.08 to 1.14", small, large)
+// GIVEN the same experts WHEN the engine's release makes the routing data a second time (vLLM v0.20 and v0.21) THEN a layer
+// costs more at every size, by several launches at one token and by a small share of a large batch.
+func TestASecondRoutingCostsAFewLaunches(t *testing.T) {
+	small := oaiLibraryPrice(t, 1, 1, shapeflag.OAIRebuild) - oaiPrice(t, 1, 1)
+	large := oaiLibraryPrice(t, 65536, 1, shapeflag.OAIRebuild) / oaiPrice(t, 65536, 1)
+	if small < 15 || small > 45 || large <= 1 || large > 1.1 {
+		t.Errorf("a second routing adds %.1f us at one token and a factor of %.3f at 65536 tokens; want 15 to 45, and 1 to 1.1", small, large)
+	}
+}
+
+// GIVEN the same experts, each with as many rows as the next, WHEN the engine's triton_kernels is v3.6.0 (vLLM v0.18 to
+// v0.21) THEN a layer costs a few launches more, and where an expert has 16 to 32 rows, whose blocks are twice as tall
+// there and so half empty, clearly more than those launches.
+func TestTritonKernels36CostsMoreWhereItsBlocksAreTaller(t *testing.T) {
+	was := mm.BalancedRouting
+	mm.BalancedRouting = true
+	t.Cleanup(func() { mm.BalancedRouting = was })
+	more := func(tokens float64) float64 {
+		return oaiLibraryPrice(t, tokens, 1, shapeflag.OAIKernels36) - oaiPrice(t, tokens, 1)
+	}
+	launches := more(1)
+	if launches < 4 || launches > 20 {
+		t.Errorf("v3.6.0 adds %.1f us at one token, want a few launches", launches)
+	}
+	for _, tokens := range []float64{512, 1024} {
+		if got := more(tokens); got < 3*launches {
+			t.Errorf("%v tokens: v3.6.0 adds %.1f us, want over three times the %.1f us of its launches", tokens, got, launches)
+		}
+	}
+	if got, tall := more(4096), more(1024); got > tall/2 {
+		t.Errorf("4096 tokens: both versions take the same blocks, yet v3.6.0 adds %.1f us (%.1f at 1024)", got, tall)
 	}
 }

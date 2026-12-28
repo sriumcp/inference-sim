@@ -10,16 +10,18 @@ package gate
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/exceptions"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // The family's kernels.
 const (
-	// KernelFP32Router is fp32_router_gemm: fp32 weights, bf16 tokens, fp32 logits.
+	// KernelFP32Router is fp32_router_gemm: fp32 weights, bf16 tokens, fp32 logits. Over bf16 weights (Shape.In) it is
+	// dsv3_router_gemm (csrc/moe/dsv3_router_gemm_float_out.cu), the same launch, whose threads convert both operands.
 	KernelFP32Router facts.KernelID = 63
 	// KernelBF16x3 is the sm90 bf16x3 router GEMM, and its split-K reduction when it splits.
 	KernelBF16x3 facts.KernelID = 64
@@ -27,6 +29,9 @@ const (
 	KernelLinear facts.KernelID = 65
 	// KernelLinearTF32 is the same operation where the server lets torch round fp32 products to TF32.
 	KernelLinearTF32 facts.KernelID = 162
+	// KernelFewRows is dsv3_fused_a_gemm (SGLang csrc/gemm/dsv3_fused_a_gemm.cuh, after TensorRT-LLM's dsv3FusedAGemm.cu): a bf16
+	// product of at most 16 rows on mma.sync.
+	KernelFewRows facts.KernelID = 178
 )
 
 // FlagTF32 marks an fp32 GEMM whose products may run on the tensor cores in TF32
@@ -57,13 +62,48 @@ func FP32Router(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	w.Grid, w.Units = float64(e), float64(e)
 	w.Occ = routerOcc
 	w.CC = float64(2 * m * h)
-	w.HBM = float64(e*h*fp32 + m*h*bf16 + m*e*fp32)
-	w.L2 = float64(e*h*fp32 + e*m*h*bf16 + m*e*fp32)
+	weight := int64(fp32)
+	if s.In == plan.DtypeBF16 {
+		weight = bf16
+		w.CC += float64(2 * (m + 1) * h)
+	}
+	w.HBM = float64(e*h*weight + m*h*bf16 + m*e*fp32)
+	w.L2 = float64(e*h*weight + e*m*h*bf16 + m*e*fp32)
 	w.Graph = motifs.Graph(&s)
 	if motif.SerialPath {
 		// Each expert's dot products wait on their loads and end in a CTA-wide sum.
 		w.Dep, w.UChain = 1, motifs.ReduceRounds
 	}
+	return append(dst, w), nil
+}
+
+// The kernel's work tile: output columns (32 for the shapes fewRowsWide names, pick_tile_m) by 8 or 16 token rows, 256 deep a stage.
+const (
+	fewRowsColumns, fewRowsWide int64 = 16, 32
+	fewRowsLeast                int64 = 8
+)
+
+// FewRows (KernelFewRows). Shape: M tokens, at most 16, N, K; FlagGraph. A block covers a tile over the whole depth, one to an SM
+// (its stages fill the shared memory), and reads its columns' weights and every token.
+func FewRows(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+	m, n, k := max(s.M, 1), s.N, s.K
+	if n <= 0 || k <= 0 || m > 2*fewRowsLeast {
+		return dst, fmt.Errorf("layer 3 (cost): few-row gemm of %d rows, N %d, K %d", m, n, k)
+	}
+	cols, rows := fewRowsColumns, fewRowsLeast
+	if n == 2624 && k == 6144 || n == 4096 && k == 2048 {
+		cols = fewRowsWide
+	}
+	if m > rows {
+		rows *= 2
+	}
+	w := motif.NewWork()
+	w.Grid = float64(motifs.Cdiv(n, cols))
+	w.Units, w.Occ, w.Graph = w.Grid, 1, motifs.Graph(&s)
+	w.TCBF16 = float64(2 * cols * rows * k)
+	w.HBM = float64((m*k + n*k + m*n) * bf16)
+	w.L2 = w.Grid*float64((cols+m)*k*bf16) + float64(m*n*bf16)
+	w.Dep = 1
 	return append(dst, w), nil
 }
 
@@ -106,19 +146,25 @@ func BF16x3(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 
 // Linear (KernelLinear). Shape: M tokens, N experts, K hidden; FlagGraph. No tensor core multiplies fp32 at torch's
 // default precision, so the products run on the CUDA cores, two operations each. cuBLAS's kernel is closed; the units are FP32Router's
-// (one expert column each), over 64 token rows, after a fixed cost per call that public timings show (trtform.SGEMMCall).
-func Linear(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+// (one expert column each), over 64 token rows, after a fixed cost per call that public timings show (exceptions.SGEMM).
+func Linear(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	m, n, k, dst, err := linearCast(&s, dst)
 	if err != nil {
 		return dst, err
 	}
 	call := motif.NewWork()
-	call.Grid, call.Units, call.Clocks, call.Graph = 1, 1, trtform.SGEMMCall, motifs.Graph(&s)
+	call.Grid, call.Units, call.Clocks, call.Graph = 1, 1, exceptions.SGEMM.Clocks, motifs.Graph(&s)
+	call.Outside = exceptions.SGEMM.Beyond(m, n, k)
 	dst = append(dst, call)
 	w := motif.NewWork()
 	units := motifs.Cdiv(m, tileSmallM) * n
 	w.Grid, w.Units, w.Occ = float64(units), float64(units), routerOcc
 	w.CC = float64(2*m*n*k) / float64(units)
+	if p := &exceptions.SGEMMPieces; p.Covers(m, n, k) && capability10(env) {
+		units = motifs.Cdiv(m, tileSmallM) * motifs.Cdiv(n, tileSmallM) * p.Pieces
+		w.Grid, w.Units = float64(units), float64(units)
+		w.CC = float64(2*tileSmallM*tileSmallM*k) / float64(p.Pieces)
+	}
 	w.HBM = float64((m*k + n*k + m*n) * fp32)
 	// Each tile of 64 token rows by 128 experts reads its tokens and weights once.
 	w.L2 = float64((m*motifs.Cdiv(n, tileN)*k + n*motifs.Cdiv(m, tileSmallM)*k + m*n) * fp32)
@@ -185,7 +231,16 @@ func reduction(s *motif.Shape, m, n, split, out int64) motif.Work {
 
 func init() {
 	motifs.Register(KernelLinearTF32, LinearTF32)
+	motifs.Register(KernelFewRows, FewRows)
 	motifs.Register(KernelLinear, Linear)
 	motifs.Register(KernelFP32Router, FP32Router)
 	motifs.Register(KernelBF16x3, BF16x3)
+}
+
+func capability10(env *motif.Env) bool {
+	if env == nil || env.Chip == nil {
+		return false
+	}
+	major, ok := env.Chip.CapabilityMajor()
+	return ok && major == 10
 }

@@ -92,7 +92,7 @@ func oai(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 		if err != nil {
 			return dispatch.KernelChoice{}, err
 		}
-		f, err := OptFlags(s.M*s.Batch, s.Groups, s.N, s.In, sm)
+		f, err := OptFlags(s.M*s.Batch, s.Groups, s.N, s.In, sm, s.Flags&mm.FlagKernels36 != 0)
 		if err != nil {
 			return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: %w", q.Row, err)
 		}
@@ -120,7 +120,8 @@ func nextPow2(x int64) int64 {
 // sm_90 (triton tag v3.5.1, python/triton_kernels/triton_kernels/matmul_ogs_details/):
 //
 //   - block_m: max(16, min(next_pow2(max(1, rows // experts)), 128)), rows the gathered token-expert
-//     rows (opt_flags.py:150-164);
+//     rows (opt_flags.py:150-164); v3.6.0 (v36) takes next_pow2(2 rows // experts) up to 64 while an expert has at most
+//     64 rows (its opt_flags.py:201-209);
 //   - block_n: 256 if n > 128 (HopperMXScaleLayout with num_warps 8, no imprecise accumulation),
 //     else max(16, min(128, next_pow2(n))) (opt_flags_details/opt_flags_nvidia.py:18-26);
 //   - block_k: 128 for 4-bit weights without native MX (compute capability < 10) (:29-43);
@@ -130,7 +131,7 @@ func nextPow2(x int64) int64 {
 //     on capability 9.0);
 //   - stages: min(4, smem_optin // (block_m·block_k·2 + block_k·block_n·weight bits/8))
 //     (opt_flags_nvidia.py compute_num_stages, non-persistent, no native MX).
-func OptFlags(rows, experts, n int64, weight plan.Dtype, smem int64) (Flags, error) {
+func OptFlags(rows, experts, n int64, weight plan.Dtype, smem int64, v36 bool) (Flags, error) {
 	if experts <= 0 || n <= 0 || rows < 0 {
 		return Flags{}, fmt.Errorf("matmul_ogs: rows %d, experts %d, n %d", rows, experts, n)
 	}
@@ -138,7 +139,11 @@ func OptFlags(rows, experts, n int64, weight plan.Dtype, smem int64) (Flags, err
 		return Flags{}, fmt.Errorf("matmul_ogs: weight %q: only 4-bit MX weights are lowered", weight)
 	}
 	f := Flags{BlockK: 128, Warps: 8}
-	f.BlockM = max(16, min(nextPow2(max(1, rows/experts)), 128))
+	each := max(1, rows/experts)
+	f.BlockM = max(16, min(nextPow2(each), 128))
+	if v36 && each <= 64 {
+		f.BlockM = max(16, min(nextPow2(2*each), 64))
+	}
 	if n > 128 {
 		f.BlockN = 256
 	} else {

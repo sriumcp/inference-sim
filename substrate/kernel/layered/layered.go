@@ -118,8 +118,10 @@ type segment struct {
 // shared is what every clone of a core reads; its memos are safe for concurrent use and fill
 // with pure functions of their keys only.
 type shared struct {
+	capability          int32 // the chip's compute capability, its major number
 	in                  Inputs
 	theta               *theta.Theta
+	fork                float64              // the seconds of a layer's second device stream (theta.TFork)
 	entries             []*plan.LoweredLayer // Plan.Layers, then Plan.DraftLayers
 	target              []segment
 	draft               []segment // run on the last stage, once per drafter pass
@@ -176,10 +178,12 @@ type gridKey struct {
 type priced struct {
 	device, host float64
 	sm           float64 // the launches' SM holds (motif.Priced.SM)
+	front        float64 // their holds on the front end (motif.Priced.Launch)
+	hides, last  float64 // compose.Term's
 	hostChan     uint8   // motif.HostStep, HostUpdate or HostSerial
 	res, class   uint8
 	used         theta.Mask
-	surface      kernel.Trust // the surface's trust where one applied
+	surface      kernel.Trust // the trust of its surface, or of a measured number read outside its tested sizes
 }
 
 // tokens are a step's token-count terms, a pure function of op.Counts, in storage a later build
@@ -187,7 +191,7 @@ type priced struct {
 type tokens struct {
 	sums   compose.Sums
 	used   theta.Mask
-	trust  kernel.Trust // the worst surface trust among the terms
+	trust  kernel.Trust // the worst such trust among the terms
 	stride int          // the micro-batches of the target's pass, at least 1
 	passes int          // the drafter's passes
 	// blocks are the step's runs of segments of one stage, in order, each with its segments
@@ -255,12 +259,18 @@ func New(in Inputs) (*Core, error) {
 	case in.Layers.Ops == nil:
 		return nil, &MissingLayerError{5, "operators, op.Lowerer"}
 	}
-	th, err := theta.Resolve(in.Theta, theta.Target{Chip: in.Chip, Fabric: in.Fabric, Build: in.Plan.Host.Build})
+	th, err := theta.Resolve(in.Theta, theta.Target{Chip: in.Chip, Fabric: in.Fabric})
 	if err != nil {
 		return nil, err
 	}
 	s := &shared{in: in, theta: th, rows: in.Layers.Ops.Rows(), handles: in.Layers.Ops.Handles(), hostChan: compose.Host,
 		width: 1 + max(in.Plan.Drafts.Chain, 0)}
+	if v := th.Read(); th.Has(theta.TFork) {
+		s.fork = v.At(theta.TFork)
+	}
+	if major, ok := in.Chip.CapabilityMajor(); ok {
+		s.capability = int32(major)
+	}
 	if in.Plan.Host.BlockingLaunch {
 		s.hostChan = compose.Serial
 	}
@@ -638,6 +648,9 @@ func (c *Core) StepEstimateInto(b kernel.Batch, e *kernel.StepEstimate) {
 	tk := c.tokens()
 	c.used, c.surface, c.slot = tk.used, tk.trust, 0
 	c.prog.Reset()
+	if c.prog.Fork = c.fork; c.fork > 0 {
+		c.used |= 1 << theta.TFork
+	}
 	c.prog.AddTotals(&tk.sums)
 	c.seen, c.ctxTerms = c.seen[:0], c.ctxTerms[:0]
 	c.gen++
@@ -801,7 +814,7 @@ func (c *Core) read(b kernel.Batch) {
 		DecodeThreshold: b.DecodeThreshold, Decodes: d, Prefill: c.prefill, Verifies: v,
 	}
 	c.env = motif.Env{Chip: c.in.Chip, Fabric: c.in.Fabric, SMs: sms}
-	c.ctx = dispatch.Ctx{Launch: c.shape.Launch, SMs: int32(sms), Options: c.in.Options}
+	c.ctx = dispatch.Ctx{Launch: c.shape.Launch, SMs: int32(sms), Options: c.in.Options, Capability: c.capability}
 	c.targetShape = c.shape
 	c.readTail()
 }
@@ -1087,6 +1100,7 @@ func (c *Core) addSegment(tk *tokens, cc *op.Counts, seg *segment, pass, micros 
 // their lane sums.
 func (c *Core) buildKind(tk *tokens, cc *op.Counts, seg *segment, pass, micros int, k *kindBuild) error {
 	*k = kindBuild{span: span{gen: c.builds, lo: int32(len(c.kindTerms))}, block: -1}
+	chain := compose.NewChain()
 	for i, ent := range seg.entries {
 		cl := &c.classAt[tk.at(pass)*c.tokenClasses+int(seg.token[i])]
 		if cl.gen != c.builds {
@@ -1094,7 +1108,9 @@ func (c *Core) buildKind(tk *tokens, cc *op.Counts, seg *segment, pass, micros i
 				return err
 			}
 		}
-		c.kindTerms = append(c.kindTerms, c.classTerms[cl.lo:cl.hi]...)
+		for _, t := range c.classTerms[cl.lo:cl.hi] {
+			c.kindTerms = append(c.kindTerms, chain.Next(t))
+		}
 	}
 	k.hi = int32(len(c.kindTerms))
 	for _, t := range c.kindTerms[k.lo:k.hi] {
@@ -1174,6 +1190,7 @@ func (c *Core) context(l *plan.LoweredLayer, class, run int, n float64) {
 	}
 	c.work.ContextLowered++
 	c.work.ContextProblems += int64(len(c.problems))
+	chain := compose.NewChain()
 	for i := range c.problems {
 		p := &c.problems[i]
 		pr, ok := c.again(p)
@@ -1186,6 +1203,7 @@ func (c *Core) context(l *plan.LoweredLayer, class, run int, n float64) {
 			}
 		}
 		for _, t := range c.terms(p, &pr) {
+			t = chain.Next(t)
 			c.prog.AddTimes(t, n)
 			c.work.TermsAdded++
 			if slot != nil {
@@ -1244,6 +1262,7 @@ func (c *Core) keyedTerms(l *plan.LoweredLayer, k keyedKey, slot *classSlot, n f
 		}
 		c.work.ContextLowered++
 		c.work.ContextProblems += int64(len(c.problems))
+		chain := compose.NewChain()
 		for i := range c.problems {
 			p := &c.problems[i]
 			pr, ok := c.again(p)
@@ -1255,7 +1274,7 @@ func (c *Core) keyedTerms(l *plan.LoweredLayer, k keyedKey, slot *classSlot, n f
 			}
 			for _, t := range c.terms(p, &pr) {
 				t.Check()
-				v.terms = append(v.terms, t)
+				v.terms = append(v.terms, chain.Next(t))
 			}
 			v.used |= pr.used
 			v.surface = worse(v.surface, pr.surface)
@@ -1314,7 +1333,7 @@ func (c *Core) terms(p *op.Problem, pr *priced) []compose.Term {
 	}
 	n := 0
 	if pr.device > 0 || pr.host == 0 {
-		c.pair[0] = compose.Term{Chan: compose.Device, Lane: p.Stream, Resource: pr.res, Class: pr.class, Price: pr.device, SM: pr.sm}
+		c.pair[0] = compose.Term{Chan: compose.Device, Lane: p.Stream, Resource: pr.res, Class: pr.class, Price: pr.device, SM: pr.sm, Launch: pr.front, Hides: pr.hides, Last: pr.last}
 		n = 1
 	}
 	if pr.host > 0 {
@@ -1368,6 +1387,8 @@ func (c *Core) priceContext(p *op.Problem) (priced, error) {
 			a.device = memo.Lerp(p.Load.Context, lo, hi, a.device, b.device)
 			a.host = memo.Lerp(p.Load.Context, lo, hi, a.host, b.host)
 			a.sm = memo.Lerp(p.Load.Context, lo, hi, a.sm, b.sm)
+			a.front = memo.Lerp(p.Load.Context, lo, hi, a.front, b.front)
+			a.last = memo.Lerp(p.Load.Context, lo, hi, a.last, b.last)
 			a.used |= b.used
 			a.surface = worse(a.surface, b.surface)
 			return a, nil
@@ -1480,11 +1501,15 @@ func (c *Core) costUnder(p *op.Problem, inst facts.Instance, f facts.KernelFacts
 	if c.surfaces[p.Row] == nil {
 		bounded = c.bounder
 	}
+	if first := slices.IndexFunc(c.works, func(w motif.Work) bool { return w != motif.Work{} }); p.Desc.Shape.Linked && first >= 0 {
+		c.works[first].Linked = true
+	}
 	var out priced
 	var res kernel.Resource
 	var class kernel.Class
 	var top float64
 	launched := false
+	last := 0.0
 	for i := range c.works {
 		w := &c.works[i]
 		if *w == (motif.Work{}) {
@@ -1502,8 +1527,20 @@ func (c *Core) costUnder(p *op.Problem, inst facts.Instance, f facts.KernelFacts
 		if out.host > 0 && pr.Host > 0 && pr.HostChannel != out.hostChan {
 			return priced{}, false, fmt.Errorf("layer 3 (cost): one problem's launches put host work on two channels")
 		}
+		if w.Outside != nil {
+			out.surface = worse(out.surface, w.Outside.Trust())
+		}
+		body := pr.Device - pr.Launch
+		if w.Linked && launched {
+			hidden := min(pr.Launch, last)
+			pr.Device, pr.Launch = pr.Device-hidden, pr.Launch-hidden
+		} else if w.Linked {
+			out.hides = pr.Launch
+		}
+		last = body
 		out.device += pr.Device
 		out.sm += pr.SM
+		out.front += pr.Launch
 		if pr.Host > 0 {
 			out.host += pr.Host
 			out.hostChan = pr.HostChannel
@@ -1529,9 +1566,13 @@ func (c *Core) costUnder(p *op.Problem, inst facts.Instance, f facts.KernelFacts
 			}
 			out.device *= factor
 			out.sm *= factor
-			out.surface = sf.Trust()
+			out.front *= factor
+			out.hides *= factor
+			last *= factor
+			out.surface = worse(out.surface, sf.Trust())
 		}
 	}
+	out.last = last
 	return out, true, nil
 }
 
@@ -1643,11 +1684,11 @@ func (e *env) win() winKey { return winKey{e.row, e.c.q.Desc.Shape.N, e.c.q.Desc
 // Hint is the instance the last argmin over this weight's geometry chose (dispatch.BoundEnv).
 func (e *env) Hint() facts.Instance { return e.c.wins[e.win()] }
 
-// contest is an argmin's geometry (every field of a query but M) and, by range of M, the candidates
+// contest is an argmin's geometry (every field of a query but M) and, by octave and by range of M, the candidates
 // that can win there: nil where not asked yet.
 type contest struct {
 	choiceKey
-	ranges [][]facts.Instance
+	octaves, ranges [][]facts.Instance
 }
 
 // contestsMax bounds the geometries one pricer keeps contenders for: a plan's GEMMs have a few, and a
@@ -1675,8 +1716,8 @@ func (c *Core) contest(row facts.RowID) *contest {
 	return &c.contests[row][len(c.contests[row])-1]
 }
 
-// Contenders are the candidates that can win at any M of range r (dispatch.BoundEnv).
-func (e *env) Contenders(r dispatch.Range, cands func(k int64, dst []facts.Instance) []facts.Instance, bound dispatch.RangeFunc) ([]facts.Instance, bool, error) {
+// Contenders are the candidates that can win at any M of range r (dispatch.BoundEnv): those of its octave's that can.
+func (e *env) Contenders(r dispatch.Range, cands dispatch.Candidates, floor dispatch.Floor, bound dispatch.RangeFunc) ([]facts.Instance, bool, error) {
 	c := e.c
 	if !memo.On || c.bounder == nil || c.surfaces[e.row] != nil {
 		return nil, false, nil
@@ -1685,23 +1726,75 @@ func (e *env) Contenders(r dispatch.Range, cands func(k int64, dst []facts.Insta
 	if t == nil {
 		return nil, false, nil
 	}
-	if r.Index < len(t.ranges) && t.ranges[r.Index] != nil {
-		return t.ranges[r.Index], true, nil
+	if in := at(t.ranges, r.Index); in != nil {
+		return in, true, nil
 	}
+	o := r.Octave()
+	octave := at(t.octaves, o.Index)
+	if octave == nil {
+		s := c.q.Desc.Shape
+		s.M = o.Lo
+		var err error
+		if octave, err = e.survivors(o, cands(&s, o.Hi, nil), floor, bound); err != nil {
+			return nil, false, err
+		}
+		t.octaves = put(t.octaves, o.Index, octave)
+	}
+	in, err := e.survivors(r, octave, floor, bound)
+	if err != nil {
+		return nil, false, err
+	}
+	t.ranges = put(t.ranges, r.Index, in)
+	return in, true, nil
+}
+
+// at is l[i], or nil past its end.
+func at(l [][]facts.Instance, i int) []facts.Instance {
+	if i < len(l) {
+		return l[i]
+	}
+	return nil
+}
+
+// put is l with in at i.
+func put(l [][]facts.Instance, i int, in []facts.Instance) [][]facts.Instance {
+	for len(l) <= i {
+		l = append(l, nil)
+	}
+	l[i] = in
+	return l
+}
+
+// survivors are those of all that can win at some M of r.
+func (e *env) survivors(r dispatch.Range, all []facts.Instance, floor dispatch.Floor, bound dispatch.RangeFunc) ([]facts.Instance, error) {
+	c := e.c
 	s := c.q.Desc.Shape
 	s.M = r.Lo
-	all := cands(s.K, nil)
 	// least are the candidates' lower bounds and ceil the least upper bound: a candidate is out once its
-	// lower bound passes ceil. The last winner goes first, for a close ceil.
+	// lower bound passes ceil. The last winner goes first, or the lowest floor, for a close ceil.
 	least, ceil := make([]float64, len(all)), math.Inf(1)
-	first := max(slices.Index(all, e.Hint()), 0)
+	first := slices.Index(all, e.Hint())
+	floors := make([]float64, len(all))
+	low := 0
+	for i, inst := range all {
+		if floors[i] = floor(inst, &s, &c.env); floors[i] < floors[low] {
+			low = i
+		}
+	}
+	if first < 0 {
+		first = low
+	}
 	var los, his []motif.Work
 	for n := range all {
 		i := (first + n) % len(all)
+		if dispatch.Above(floors[i], ceil) {
+			least[i] = math.Inf(1)
+			continue
+		}
 		var err error
 		los, his, err = bound(all[i], s, r.Hi, &c.env, los[:0], his[:0])
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		c.view = c.theta.Read()
 		most := 0.0
@@ -1724,11 +1817,7 @@ func (e *env) Contenders(r dispatch.Range, cands func(k int64, dst []facts.Insta
 			in = append(in, inst)
 		}
 	}
-	for len(t.ranges) <= r.Index {
-		t.ranges = append(t.ranges, nil)
-	}
-	t.ranges[r.Index] = slices.Clip(in)
-	return in, true, nil
+	return slices.Clip(in), nil
 }
 
 // PriceUnder is Price, or false where the price is more than limit (dispatch.BoundEnv).
@@ -1745,7 +1834,7 @@ func (e *env) PriceUnder(inst facts.Instance, limit float64) (motif.Priced, bool
 	if !e.priced || pr.device+pr.host < e.least.device+e.least.host {
 		e.inst, e.least, e.priced = inst, pr, true
 	}
-	return motif.Priced{Device: pr.device, Host: pr.host, SM: pr.sm, HostChannel: pr.hostChan, Resource: compose.Resources[pr.res], Class: compose.Classes[pr.class]}, true, nil
+	return motif.Priced{Device: pr.device, Host: pr.host, SM: pr.sm, Launch: pr.front, HostChannel: pr.hostChan, Resource: compose.Resources[pr.res], Class: compose.Classes[pr.class]}, true, nil
 }
 
 // worse is the less trusted of a and b (the higher rank; a on a tie).

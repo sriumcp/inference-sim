@@ -108,7 +108,12 @@ func (r Release) layers(u ReleaseUse) (ReleaseSetting, bool) {
 		return ReleaseSetting{difference, "vllm_build", name, source}, name != ""
 	}
 	const fuse = "vLLM source by release: vllm/config/vllm.py OPTIMIZATION_LEVEL_02 fuse_allreduce_rms (False at v0.16.0, enable_allreduce_rms_fusion at v0.17.0)"
-	name := ""
+	const cutlass = "vLLM source by release: vllm/model_executor/kernels/linear/__init__.py _POSSIBLE_NVFP4_KERNELS (FlashInfer's CUTLASS kernel first up to v0.23, its CuTe DSL one from v0.24.0)"
+	const requires = "vLLM source by release: requirements/cuda.txt flashinfer-python (0.6.12 at v0.24.0, 0.6.13 at v0.25.0, 0.6.14 at v0.26.0, 0.6.16.post3 at v0.27.0)"
+	name, linears := "", ""
+	if u.Capability == blackwell {
+		linears = map[int]string{24: BuildLinears0612, 25: BuildLinears0613, 26: BuildLinears0614, 27: BuildLinears0616}[r.Minor]
+	}
 	switch u.Architecture {
 	case "MiniMaxM2ForCausalLM":
 		switch {
@@ -118,6 +123,8 @@ func (r Release) layers(u ReleaseUse) (ReleaseSetting, bool) {
 			name = BuildMiniMaxM2v020
 		case r.Minor <= 22:
 			name = BuildMiniMaxM2v022
+		case r.Minor <= 23:
+			name = BuildMiniMaxM2v023
 		case r.Minor <= 25:
 			name = BuildMiniMaxM2v025
 		}
@@ -125,6 +132,8 @@ func (r Release) layers(u ReleaseUse) (ReleaseSetting, bool) {
 	case "MiniMaxM3SparseForConditionalGeneration":
 		if r.Minor == 24 {
 			name = BuildMiniMaxM3v024
+		} else if linears != "" {
+			return build("linears", linears, requires)
 		}
 		return build("minimax_m3_layer", name, "vLLM source at 93d8f834dd and 4080263bb2: vllm/models/minimax_m3/nvidia/indexer_msa.py, model.py")
 	case "DeepseekV4ForCausalLM":
@@ -133,18 +142,40 @@ func (r Release) layers(u ReleaseUse) (ReleaseSetting, bool) {
 			name = BuildDeepSeekV4v020
 		case r.Minor == 21:
 			name = BuildDeepSeekV4v021
+		case r.Minor == 22:
+			name = BuildDeepSeekV4v022
+		case r.Minor == 23:
+			name = BuildDeepSeekV4v023
 		case r.Minor <= 26:
 			name = BuildDeepSeekV4v026
 		}
 		return build("deepseek_v4_layer", name, "vLLM source by release: model_executor/models/deepseek_v4.py, layers/mhc.py, layers/deepseek_v4_attention.py, layers/fused_moe/utils.py (v0.20.0, v0.21.0, v0.22.0); envs.py VLLM_MOE_SKIP_PADDING (v0.22.0, v0.25.0, v0.26.0, v0.27.0)")
 	case "KimiK25ForConditionalGeneration":
+		if r.Minor >= 20 && r.Minor <= 22 {
+			name = BuildKimiK2v022
+			if r.Minor == 20 {
+				name = BuildKimiK2v020
+			}
+			return build("tokenizer_library", name, "PyPI: transformers 5.6.0 to 5.10.4 were current when v0.20.0 to v0.22.1 shipped; tokenization_kimi.py encode hands a call with keyword arguments to transformers' own")
+		}
 		if r.Minor <= 16 {
 			name = BuildKimiK2v016
+		} else if r.Minor <= 23 && u.Capability == blackwell {
+			if r.Minor <= 19 {
+				return build("linears", BuildKimiK2v019, cutlass)
+			}
+			return build("linears", BuildCutlassLinears, cutlass)
+		} else if linears != "" {
+			return build("linears", linears, requires)
 		}
 		return build("allreduce_norm_fusion", name, fuse)
 	case "LlamaForCausalLM":
 		if r.Minor <= 16 {
 			name = BuildLlamaV016
+		} else if r.Minor <= 23 && u.Capability == blackwell {
+			return build("linears", BuildCutlassLinears, cutlass)
+		} else if linears != "" {
+			return build("linears", linears, requires)
 		}
 		return build("allreduce_norm_fusion", name, fuse)
 	case "GptOssForCausalLM":

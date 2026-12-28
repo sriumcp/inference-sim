@@ -152,6 +152,14 @@ func (g Geometry) EmitTimesRatio(ratio int64) int64 {
 	return e
 }
 
+// anyEmits is the chance that a step emits a record at ratio: certain where a prefill chunk crosses a window's end.
+func (g Geometry) anyEmits(ratio int64) float64 {
+	if g.Bp > 0 && (g.Pfx+g.Sqp)/ratio > g.Pfx/ratio {
+		return 1
+	}
+	return 1 - math.Pow(1-1/float64(ratio), float64(g.Bd+g.Bp))
+}
+
 // hyperConn (_mhc_post_pre): entry Shape N the hidden size, K the hc multiplier, M the sinkhorn
 // iterations, Heads FirstBlock or SeparateMix, Window NormFused or 0. Row: the TileLang mHC row; the prenorm GEMM runs on DeepGEMM's.
 func hyperConn(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
@@ -245,7 +253,8 @@ func tokenStream(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []o
 
 // compressor (attn_impl's compressor): save_partial_states (Triton, grid T) and the compress/store
 // of the records the step emits. Entry Shape HeadDim the compressed head, N the saved-state bytes per
-// token, K the bytes per emitted record, Window the ratio; row the compress kernel's.
+// token, K the bytes per emitted record, Window the ratio, M
+// shapeflag.TritonCache or 0; row the compress kernel's.
 func compressor(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	hd, save, rec, r := int64(l.Shape.HeadDim), int64(l.Shape.N), int64(l.Shape.K), int64(l.Shape.Window)
 	if hd <= 0 || save <= 0 || rec <= 0 || r <= 0 {
@@ -258,10 +267,14 @@ func compressor(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 	t := max(o.Padded(&s.Counts), 1)
 	g := attnGraph(l, s.Launch)
 	geo := geometryFor(o, s)
+	store := motif.Shape{M: t, N: hd, K: rec, Batch: geo.EmitTimesRatio(r), Groups: r, Flags: g}
+	if l.Shape.M == shapeflag.TritonCache {
+		store.Flags |= mcsa.FlagTriton
+		store.Coll.Bytes = mcsa.Bits(geo.anyEmits(r))
+	}
 	return append(dst,
 		ew(tr, t*hd*2, t*save/2, t*save/2, 4, 0, g),
-		tagged(o.Row(l), dispatch.ProblemElementwise, mcsa.KernelCompressStore,
-			motif.Shape{M: t, N: hd, K: rec, Batch: geo.EmitTimesRatio(r), Groups: r, Flags: g})), nil
+		tagged(o.Row(l), dispatch.ProblemElementwise, mcsa.KernelCompressStore, store)), nil
 }
 
 // indexerQuery: fused_indexer_q_rope_quant (grid T x heads). Entry Shape Heads the indexer heads,
@@ -413,7 +426,7 @@ func lens(pfx, isl, r, k, w int64) (swa, extra float64) {
 // sparseMLA (FlashMLA sparse: decode and prefill). Entry Shape Heads the padded query heads (64 or
 // 128), HeadDim the qk head dim, Window the sliding window, K the compression ratio (0: a layer that attends
 // its window alone), M the indexer's
-// top-k (0: no indexer, the compressed tokens are attended whole), N the cache bytes per token, KVHeads TokenRows; row
+// top-k (0: no indexer, the compressed tokens are attended whole), N the cache bytes per token, KVHeads TokenRows or TritonCache; row
 // FlashMLA's; the index remap, gathers and index combine run on Triton's.
 func sparseMLA(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	hp, d, w, r, k, bpt := int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.Window), int64(l.Shape.K), int64(l.Shape.M), int64(l.Shape.N)
@@ -462,20 +475,34 @@ func sparseMLA(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.P
 		chunk := func(bytes float64, eb int64) op.Problem {
 			return tagged(tr, dispatch.ProblemElementwise, mcsa.KernelChunkStream, motif.Shape{M: nch, N: mcsa.Bits(bytes), K: eb, Flags: g})
 		}
-		if r > 0 {
-			dst = append(dst, chunk(comp, bf16))
+		gather := func(bytes float64, rows int64) op.Problem {
+			p := chunk(bytes, bf16)
+			if l.Shape.KVHeads == shapeflag.TritonCache {
+				p.Desc.Shape.Flags |= mcsa.FlagTriton
+				p.Desc.Shape.Batch, p.Desc.Shape.Groups = (geo.Bp+nch-1)/nch, rows
+			}
+			return p
 		}
-		dst = append(dst, chunk(win, bf16), chunk(kk*float64(geo.Pp*8), fp32),
+		if r > 0 {
+			dst = append(dst, gather(comp, whole(lt)))
+		}
+		dst = append(dst, gather(win, min(lt, geo.Sqp+w)), chunk(kk*float64(geo.Pp*8), fp32),
 			tagged(fm, dispatch.ProblemAttention, mcsa.KernelFMLAPrefill, motif.Shape{M: nch, N: geo.Pp, K: d, Groups: hp,
 				Batch: mcsa.Bits(kk), Coll: motif.Collective{Bytes: mcsa.Bits(swa + extra)}, Flags: g}))
 	}
 	return dst, nil
 }
 
+// tornPackLaunches is DeepGEMM's packing of scales that do not lie contiguous, done by PyTorch.
+const tornPackLaunches = 5
+
 // groupedOProj (o_proj): the fused inverse rope and fp8 group quantization, then DeepGEMM's fp8 einsum
 // 'bhr,hdr->bhd' over the local groups (the wo_b linear is its own entry). Entry Shape Heads the local
 // heads, HeadDim the head dim, Experts the local groups, N the o_lora rank; row DeepGEMM's; the quant on
-// Triton's.
+// Triton's. KVHeads, where stated, is the heads of the buffer the output lies in, of an engine whose quantization is a plain one
+// (SGLang's): from the second row on, the padded output is first copied dense, and DeepGEMM packs the fp32 scales itself
+// (get_mn_major_tma_aligned_packed_ue8m0_tensor, smxx_layout.hpp:174-225@v0.1.3): in one kernel while the scales, permuted to
+// groups by rows, are contiguous (one row or one group), else in PyTorch's five launches (a shift, a cast, a fill, two copies).
 func groupedOProj(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	hl, d, gl, ol := int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.Experts), int64(l.Shape.N)
 	if hl <= 0 || d <= 0 || gl <= 0 || ol <= 0 || hl%gl != 0 {
@@ -488,6 +515,18 @@ func groupedOProj(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []
 	t := max(o.Padded(c), 1)
 	g := forward.GraphFlag(l, c.Launch)
 	hpg := hl / gl
+	if padded := int64(l.Shape.KVHeads); padded > 0 {
+		if t > 1 && padded != hl {
+			dst = append(dst, ew(tr, t*hl*d, t*hl*d*bf16, t*hl*d*bf16, 1, 0, g))
+		}
+		scales, launches := t*hl*d/128, 1
+		if t > 1 && gl > 1 {
+			launches = tornPackLaunches
+		}
+		for range launches {
+			dst = append(dst, ew(tr, scales, scales*fp32, scales*fp32, 1, 0, g))
+		}
+	}
 	return append(dst,
 		ew(tr, t*hl*d, t*hl*d*bf16, t*hl*d+t*gl*(hpg*d/128)*fp32, 6, 0, g),
 		tagged(o.Row(l), dispatch.ProblemGEMM, mcsa.KernelFP8BatchedGEMM, motif.Shape{M: t, N: ol, K: hpg * d, Batch: gl,

@@ -22,6 +22,7 @@ type Config struct {
 	BlockM, BlockN     int64
 	ClusterM, ClusterN int64
 	Stages             int64
+	Swap               bool // the tensor core computes D^T (SM100 only)
 }
 
 // MathThreads is the math warp-groups' threads (sm90.hpp:192: 128 when block_m <= 64, else 256).

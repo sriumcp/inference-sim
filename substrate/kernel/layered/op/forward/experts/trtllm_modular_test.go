@@ -38,9 +38,10 @@ func TestTheModularTRTLLMClassLaunchesItsOwnSelection(t *testing.T) {
 		copies int
 	}{{"nvfp4", experts.NVFP4, 0}, {"mxfp4", experts.MXFP4, 0}, {"fp8", experts.FP8Block128, 1}} {
 		for _, tok := range []int{1, 64} {
-			fused := trtllmProblems(t, tc.format, 1, tok)
+			fused := byKind(trtllmProblems(t, tc.format, 1, tok), dispatch.ProblemGroupedGEMM)
+			before := len(byKind(trtllmProblems(t, tc.format, 1, tok), dispatch.ProblemElementwise)) // the activation quantizer
 			if len(fused) != 1 {
-				t.Fatalf("%s: the monolithic class makes %d launches, want FlashInfer's call alone", tc.name, len(fused))
+				t.Fatalf("%s: the monolithic class makes %d calls of FlashInfer's experts", tc.name, len(fused))
 			}
 			for _, pack := range []struct{ heads, launches int }{{1 | shapeflag.SeparateSelection, 1}, {1 | shapeflag.SeparateSelection | shapeflag.PackInTorch, 3}} {
 				ps := trtllmProblems(t, tc.format, pack.heads, tok)
@@ -48,7 +49,7 @@ func TestTheModularTRTLLMClassLaunchesItsOwnSelection(t *testing.T) {
 				if len(g) != 1 || g[0].Desc != fused[0].Desc {
 					t.Errorf("%s: the selection changed FlashInfer's call: %+v", tc.name, g)
 				}
-				if ps[0].Desc.Kind != dispatch.ProblemReduction || len(byKind(ps, dispatch.ProblemElementwise)) != pack.launches+tc.copies {
+				if len(byKind(ps, dispatch.ProblemReduction)) != 1 || len(byKind(ps, dispatch.ProblemElementwise)) != before+pack.launches+tc.copies {
 					t.Errorf("%s, %d tokens, heads %d: %+v", tc.name, tok, pack.heads, ps)
 				}
 			}

@@ -7295,6 +7295,7 @@ def test_v4_0813_target_differs_from_the_pro_target_only_in_the_state_rows_the_b
                  if k["id"].startswith("csa")}
         for n in (n for k in kinds.values() for n in k["nodes"]):
             n.pop("routing_spread", None)
+            n.pop("routing_growth", None)
         return kinds
 
     ka, kb = target_kinds(a), target_kinds(b)

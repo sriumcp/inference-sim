@@ -143,7 +143,8 @@ layer_kinds:
     k: 7168
     experts: 384
     top_k: 6
-    routing_spread: 0.327
+    routing_spread: 0.305
+    routing_growth: 0.13
     weight_dtype: mxfp4
   - op: GEMM
     role: shared_gate_up
@@ -328,7 +329,8 @@ layer_kinds:
     k: 7168
     experts: 384
     top_k: 6
-    routing_spread: 0.327
+    routing_spread: 0.305
+    routing_growth: 0.13
     weight_dtype: mxfp4
   - op: GEMM
     role: shared_gate_up
@@ -568,7 +570,8 @@ layer_kinds:
     k: 7168
     experts: 384
     top_k: 6
-    routing_spread: 0.327
+    routing_spread: 0.305
+    routing_growth: 0.13
     weight_dtype: mxfp4
   - op: GEMM
     role: shared_gate_up
@@ -763,7 +766,8 @@ layer_kinds:
     k: 7168
     experts: 384
     top_k: 6
-    routing_spread: 0.327
+    routing_spread: 0.305
+    routing_growth: 0.13
     weight_dtype: mxfp4
   - op: GEMM
     role: shared_gate_up
@@ -995,7 +999,8 @@ layer_kinds:
     k: 7168
     experts: 384
     top_k: 6
-    routing_spread: 0.327
+    routing_spread: 0.305
+    routing_growth: 0.13
     weight_dtype: mxfp4
   - op: GEMM
     role: shared_gate_up
@@ -1166,7 +1171,8 @@ layer_kinds:
     k: 7168
     experts: 384
     top_k: 6
-    routing_spread: 0.327
+    routing_spread: 0.305
+    routing_growth: 0.13
     weight_dtype: mxfp4
   - op: GEMM
     role: shared_gate_up

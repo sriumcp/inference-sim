@@ -30,7 +30,6 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
-	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // The kernels.
@@ -107,35 +106,30 @@ func NCCLOf(inst facts.Instance) NCCL {
 
 // Launch configuration constants as the kernels' launch code states them (integers).
 const (
-	ewThreads  = 256  // shared.ew threads per CTA
-	ewVec      = 8    // shared.ew elements per thread
-	smThreads  = 2048 // resident threads per SM, compute capability 9.0
-	ewMaxCTAs  = 32   // resident CTAs per SM, compute capability 9.0
-	ewOcc      = min(ewMaxCTAs, smThreads/ewThreads)
-	normRW     = 4    // add+RMSNorm bytes read (x, residual) and written (out, residual) per element
-	normCC     = 5    // add+RMSNorm CUDA-core operations per element (round 3, guessed)
-	fiCC       = 8    // fused AR+norm CUDA-core operations per element over the SMs (round 3)
-	copyPerCTA = 512  // torch elementwise copy: 128 threads x 4 elements (CUDALoops.cuh)
-	copyOcc    = 16   // torch elementwise copy CTAs per SM
-	caCTAs     = 36   // custom AR max blocks (custom_all_reduce.cuh)
-	caPerCTA   = 4096 // custom AR bf16 elements per block: 8 per pack x 512 threads
-	pullCTAs90 = 64   // SGLang's JIT all-reduce, num_pull_blocks on compute capability 9.0
-	pullCTAs   = 96   // and on 10
-	elemBytes  = 2    // bf16
+	ewThreads      = 256  // shared.ew threads per CTA
+	ewVec          = 8    // shared.ew elements per thread
+	smThreads      = 2048 // resident threads per SM, compute capability 9.0
+	ewMaxCTAs      = 32   // resident CTAs per SM, compute capability 9.0
+	ewOcc          = min(ewMaxCTAs, smThreads/ewThreads)
+	normRW         = 4       // add+RMSNorm bytes read (x, residual) and written (out, residual) per element
+	normCC         = 5       // add+RMSNorm CUDA-core operations per element (round 3, guessed)
+	fiCC           = 8       // fused AR+norm CUDA-core operations per element over the SMs (round 3)
+	copyPerCTA     = 512     // torch elementwise copy: 128 threads x 4 elements (CUDALoops.cuh)
+	copyOcc        = 16      // torch elementwise copy CTAs per SM
+	caCTAs         = 36      // custom AR max blocks (custom_all_reduce.cuh)
+	caBlockBytes   = 8192    // custom AR bytes a block reads from a rank at once: 16 per thread x 512 threads
+	pullBlockBytes = 1 << 14 // SGLang's JIT pull: 16 per thread x 1024 threads
+	fusedVec       = 8       // bf16 elements per thread of FlashInfer's fused all-reduce (kBytesPerAccess 16)
+	barrierFlags   = 256     // flags a barrier of FlashInfer's two-shot writes a rank (kBarrierFlagCount)
+	pullCTAs90     = 64      // SGLang's JIT all-reduce, num_pull_blocks on compute capability 9.0
+	pullCTAs       = 96      // and on 10
+	elemBytes      = 2       // bf16
 )
 
 // Dependent NVLink traversals per kernel, lower_comm_misc.py CA_STEPS (custom_all_reduce.cuh
 // barriers and pulls; NCCL symk RSxLD(MC)_AGxST(MC)).
 const (
-	stepsOneStage = 4
-	stepsTwoStage = 6
-	stepsSync2    = 6
-	stepsPush     = 1
-	// stepsTwoShotPush: the two-shot Lamport form's two push rounds.
-	stepsTwoShotPush = 2
-	// stepsPullTwoShot: SGLang's 2shot_pull signals once, reads (a round trip), then writes the sum with the closing signal
-	// behind it (sync_enter_pull, reduce_impl<true>, sync_exit_pull).
-	stepsPullTwoShot = 4
+	stepsSync2 = 6
 )
 
 // ratio is a*b/c in float, from integers (a byte share such as (n-1)/n x S).
@@ -203,12 +197,15 @@ func AddRMSNorm(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	return append(dst, norm(&s, motifs.Graph(&s))), nil
 }
 
-// FusedARNorm is KernelFusedARNorm (shared.fused_ar_norm): one CTA per SM, one-shot Lamport push
-// ((n-1)S out, (n+1)S + 2S DRAM), one dependent traversal; eager adds rmsNormLamport. Algo
-// AlgoTwoShot is the two-shot form (FlashInfer allreduce_fusion_kernel_twoshot_sync): a
-// reduce-scatter push of S/n chunks then the all-gather of the reduced chunks (2(n-1)/n S over
-// links, two Lamport rounds), DRAM the input, the received chunks, the gathered sum, the residual
-// and the output (5S). Algo 0 is the one-shot.
+// FusedARNorm is KernelFusedARNorm, FlashInfer's all-reduce with the add+RMSNorm behind it (trtllm_allreduce_fusion.cuh).
+// Its loops run one after the other, over tokens a cluster of blocks takes one at a time (fusedRounds).
+//
+// Algo 0 is the one-shot (allreduce_fusion_kernel_oneshot_lamport): the first loop writes S to every rank, the second
+// polls the rank's own memory for the n parts, then reads the residual and writes it and the norm's output (see push).
+//
+// AlgoTwoShot (allreduce_fusion_kernel_twoshot_sync) copies S into the rank's own buffer, one rank's part after another;
+// meets the others; reads its part from every rank and writes the sum to every rank; meets them again; and walks the n
+// parts a second time for the norm. A barrier writes barrierFlags flags, whatever the blocks launched.
 func FusedARNorm(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	n, S, err := group(&s)
 	if err != nil {
@@ -219,22 +216,26 @@ func FusedARNorm(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Kerne
 		return dst, fmt.Errorf("fused all-reduce+norm: %d SMs", sms)
 	}
 	w := motif.NewWork()
-	w.Grid, w.Units, w.CommSMs = float64(sms), float64(sms), float64(sms)
-	w.HBM = float64((n + 3) * S)
-	w.L2 = w.HBM
-	w.Dep = 1
-	w.LinkBytes, w.LinkSteps = float64((n-1)*S), stepsPush
+	blocks := sms
 	switch inst.Algo {
 	case 0:
+		w.HBM = float64((n + 3) * S)
+		push(&w, n, S)
 	case AlgoTwoShot:
-		w.HBM = float64(5 * S)
-		w.LinkBytes, w.LinkSteps = ratio(2*(n-1), S, n), stepsTwoShotPush
+		var rounds int64
+		blocks, rounds = fusedRounds(motifs.Cdiv(s.M, n), s.N, sms)
+		w.HBM = float64(8 * S)
+		w.LinkBytes = ratio(n-1, S, n) // the sums, written to every rank; the parts are read
+		w.Remote[0] = motif.RemoteTrips{Count: float64(rounds), Bytes: ratio(n-1, S, n*rounds)}
+		w.BodyTrips = float64(2 * n * rounds)
+		w.Barriers = float64(2 * motifs.Cdiv(barrierFlags, blocks))
+		w.OwnStart = true
 	default:
 		return dst, fmt.Errorf("fused all-reduce+norm: algorithm %d", inst.Algo)
 	}
-	w.LinkSteps += pushWait(env)
+	w.Grid, w.Units, w.CommSMs = float64(blocks), float64(blocks), float64(sms)
 	w.L2 = w.HBM
-	w.CC = float64(fiCC*s.M*s.N) / float64(sms)
+	w.CC = float64(fiCC*s.M*s.N) / float64(blocks)
 	w.Graph = motifs.Graph(&s)
 	dst = append(dst, w)
 	if w.Graph == 0 {
@@ -243,12 +244,30 @@ func FusedARNorm(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Kerne
 	return dst, nil
 }
 
-// pushWait is the round trips a push-based all-reduce waits for the slowest GPU (trtform.FusedWait).
-func pushWait(env *motif.Env) float64 {
-	if capability10(env) {
-		return trtform.FusedWait
+// push is the waits and link bytes of a one-shot push of S to n-1 ranks: a thread reads its input, writes it to every
+// rank, and polls until theirs are there. The ranks so meet once, with their data as the flags.
+func push(w *motif.Work, n, S int64) {
+	w.LinkBytes, w.LocalTrips, w.Barriers, w.OwnStart = float64((n-1)*S), 1, 1, true
+	w.Remote[0] = motif.RemoteTrips{Count: 1}
+}
+
+// fusedRounds is the blocks FlashInfer launches for tokens of hidden size N and the tokens each cluster then takes
+// (allreduce_fusion_kernel_launcher): a token is spread over a cluster of at most 8 blocks of at least 128 threads, and
+// clusters give way to wider blocks while the grid exceeds the SMs.
+func fusedRounds(tokens, N, sms int64) (blocks, rounds int64) {
+	threads, cluster := max(1, N/fusedVec), int64(8)
+	for threads%cluster != 0 && cluster > 1 {
+		cluster /= 2
 	}
-	return 0
+	block := threads / cluster
+	for block < 128 && cluster >= 2 {
+		block, cluster = 2*block, cluster/2
+	}
+	for tokens*cluster > sms && cluster > 1 && block <= 512 {
+		block, cluster = 2*block, cluster/2
+	}
+	clusters := max(1, min(sms, tokens*cluster)/cluster)
+	return clusters * cluster, motifs.Cdiv(tokens, clusters)
 }
 
 func capability10(env *motif.Env) bool {
@@ -259,8 +278,7 @@ func capability10(env *motif.Env) bool {
 	return ok && major == 10
 }
 
-// jitAR is SGLang's JIT all-reduce over blocks of one per SM (the pushes) or a fixed count (the pull). A push needs no
-// barrier: its data are their own signal, so the only link latency is the write's.
+// jitAR is SGLang's JIT all-reduce over blocks of one per SM (the pushes) or a fixed count (the pull).
 func jitAR(algo uint8, n, S int64, env *motif.Env) (motif.Work, error) {
 	sms := int64(env.SMs)
 	if sms < 1 {
@@ -269,28 +287,38 @@ func jitAR(algo uint8, n, S int64, env *motif.Env) (motif.Work, error) {
 	w := motif.NewWork()
 	blocks := sms
 	switch algo {
-	case AlgoPushOneShot: // reads S, receives n S in its own memory, writes S
-		w.HBM = float64((n + 2) * S)
-		w.LinkBytes, w.LinkSteps = float64((n-1)*S), stepsPush+pushWait(env)
-	case AlgoPushTwoShot: // reads S, receives S of parts and S of sums, writes S
+	case AlgoPushOneShot: // reads S, receives, polls and clears n S in its own memory, writes S
+		w.HBM = float64((2*n + 1) * S)
+		push(&w, n, S)
+	case AlgoPushTwoShot: // two pushes, of parts and of sums
 		w.HBM = float64(4 * S)
-		w.LinkBytes, w.LinkSteps = ratio(2*(n-1), S, n), stepsTwoShotPush+pushWait(env)
-	case AlgoPullTwoShot: // its peers read S and write S back; its own chunk's sum is written once
+		push(&w, n, S)
+		w.LinkBytes = ratio(2*(n-1), S, n)
+		w.LocalTrips, w.Barriers, w.Remote[0].Count = 2, 2, 2
+	case AlgoPullTwoShot: // meets, reads its part from every rank and writes the sum to every rank, meets
 		w.HBM = ratio(2*n+1, S, n)
-		w.LinkBytes, w.LinkSteps = ratio(2*(n-1), S, n), stepsPullTwoShot
 		blocks = pullCTAs90
 		if capability10(env) {
 			blocks = pullCTAs
 		}
+		part := motifs.Cdiv(S, n)
+		rounds := max(1, motifs.Cdiv(part, blocks*pullBlockBytes))
+		w.LinkBytes = ratio(n-1, S, n)
+		w.Remote[0] = motif.RemoteTrips{Count: float64(rounds), Bytes: ratio(n-1, S, n*rounds)}
+		w.Barriers, w.OwnStart = 2, true
 	}
 	w.Grid, w.Units, w.CommSMs = float64(blocks), float64(blocks), float64(blocks)
-	w.Dep = 1
 	return w, nil
 }
 
-// CustomAR is KernelCustomAR (shared.allreduce "custom", lower_comm_misc.ca_vllm_kernel): blocks
-// min(36, ceil(numel/4096)), 1-stage pull ((n-1)S over links, nS+S DRAM) or 2-stage RS+AG
-// (2(n-1)/n S, 3S+S/n); an eager call first copies S into the IPC buffer with one CTA per SM.
+// CustomAR is KernelCustomAR (vLLM's custom_all_reduce.cuh). Blocks of 512 threads, min(36, ceil(chunk/8 KB)) of them,
+// walk a stage's chunk 8 KB a rank at a time and touch no flag in the loop, so what a round costs is its reads:
+//
+//   - one stage: meet, read S from every rank at once, meet;
+//   - two stages: meet, read the rank's own part from every rank at once, meet behind a fence, and copy the n parts of
+//     the sum from the ranks one after the other.
+//
+// An eager call first copies S into the IPC buffer with one CTA per SM.
 func CustomAR(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	n, S, err := group(&s)
 	if err != nil {
@@ -306,25 +334,40 @@ func CustomAR(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 			dst = append(dst, copyLaunch(S, int64(env.SMs), 0))
 		}
 		w.L2, w.Graph = w.HBM, g
-		return withNorm(&s, append(dst, w)), nil
+		dst = withNorm(&s, append(dst, w))
+		if s.Flags&FlagNorm != 0 { // sgl_kernel/elementwise.py fused_add_rmsnorm, behind a reduction that triggers
+			dst[len(dst)-1].Linked = g != 0
+		}
+		return dst, nil
 	}
 	if g == 0 {
 		dst = append(dst, copyLaunch(S, int64(env.SMs), 0))
 	}
-	blocks := min(caCTAs, max(1, motifs.Cdiv(S/elemBytes, caPerCTA)))
 	w := motif.NewWork()
-	w.Grid, w.Units, w.CommSMs = float64(blocks), float64(blocks), float64(blocks)
 	w.Graph = g
+	chunk := S
 	switch inst.Algo {
 	case AlgoOneStage:
 		w.HBM = float64(n*S + S)
-		w.LinkBytes, w.LinkSteps = float64((n-1)*S), stepsOneStage
 	case AlgoTwoStage:
+		chunk = motifs.Cdiv(S, n)
 		w.HBM = ratio(3*n+1, S, n)
-		w.LinkBytes, w.LinkSteps = ratio(2*(n-1), S, n), stepsTwoStage
 	default:
 		return dst, fmt.Errorf("custom all-reduce: algorithm %d", inst.Algo)
 	}
+	blocks := min(caCTAs, max(1, motifs.Cdiv(chunk, caBlockBytes)))
+	rounds := max(1, motifs.Cdiv(chunk, caBlockBytes*blocks))
+	a := float64(rounds)
+	part := float64(chunk) / a // of one rank, a round
+	w.Barriers = 2
+	w.Remote[0] = motif.RemoteTrips{Count: a, Bytes: float64(n-1) * part}
+	if inst.Algo == AlgoTwoStage {
+		w.Barriers, w.Fences = 3, 1
+		w.Remote[1] = motif.RemoteTrips{Count: a * float64(n-1), Bytes: part}
+		w.LocalTrips = a
+	}
+	w.Grid, w.Units, w.CommSMs = float64(blocks), float64(blocks), float64(blocks)
+	w.OwnStart, w.Overlapped = true, true
 	w.L2 = w.HBM
 	return withNorm(&s, append(dst, w)), nil
 }
@@ -360,6 +403,16 @@ func SymmAR(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	dst = append(dst, w, copyLaunch(S, 0, g))
 	return withNorm(&s, dst), nil
 }
+
+// nvlsStages and nvlsStageHops count NCCL's one-node NVLS all-reduce (nccl@v2.27.5-1:src/device/all_reduce.h:408-454): three
+// groups of threads scatter a loop's chunks to the heads, reduce and broadcast them through the switch, and gather them. A
+// stage posts a chunk only once all of it is copied (prims_simple.h, SlicePerChunk 1), so the last loop leaves nvlsStages-1
+// loops after the first could. In each loop the reducing stage polls its peers' tails (a load through the switch, two
+// traversals), loads the data (two), stores it behind a system fence, and posts (one).
+const (
+	nvlsStages    = 3
+	nvlsStageHops = 5
+)
 
 // NCCLKernel is KernelNCCL (lower_comm_misc.nccl_launch at round 11): bytes by algorithm, wire
 // factor by protocol (LL 2, LL128 128/120, Simple 1), dependent traversals and per-round sync by
@@ -419,6 +472,14 @@ func NCCLKernel(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Kernel
 	}
 	var hops, chain int64
 	switch {
+	case nvls && gather == 0: // see nvlsStages
+		hops = nvlsHops + (c.Loops - 1)
+		steps = nvlsStageHops * (c.Loops + nvlsStages - 1)
+		w.Fences = float64(c.Loops + nvlsStages - 1)
+		w.Overlapped = true        // the stages run at once, so the scatter's and gather's memory traffic hides behind the switch's
+		if motifs.Graph(&s) == 0 { // a captured call registers the user's buffers, so scatter and gather move nothing
+			w.NVLSBytes *= motifs.Ratio(c.Loops+nvlsStages-1, c.Loops)
+		}
 	case nvls: // first loop the hand-off chain, each further loop one FIFO hand-off
 		hops = nvlsHops + (c.Loops - 1)
 		steps = nvlsSteps + 2*(c.Loops-1)

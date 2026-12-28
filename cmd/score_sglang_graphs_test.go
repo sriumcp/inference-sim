@@ -37,14 +37,6 @@ func TestScore_SGLangGraphFlagsFollowTheRunsRelease(t *testing.T) {
 			t.Errorf("%s: %s = %v, want %v", c.name, field, got, c.want)
 		}
 	}
-	r1 := &scoreCell{Version: "0.5.12", Model: "deepseek-r1-0528"}
-	if got := get(r1.sglangPrefillGraphDisabled(nil, "run"), "cuda_graph_max_bs_prefill"); got != sglangMLAPrefillGraph {
-		t.Errorf("latent attention captures prefills to %v tokens, want %d", got, sglangMLAPrefillGraph)
-	}
-	stated := []runFact{{Key: "cuda_graph_max_bs_prefill", Value: 512}}
-	if got := r1.sglangPrefillGraphDisabled(stated, "run"); len(got) != 1 {
-		t.Errorf("a stated size is overridden: %v", got)
-	}
 	fs := sglangDecodeGraphs([]runFact{{Key: "cuda_graph_max_bs", Value: 32}, {Key: "tp_size", Value: 4}})
 	if get(fs, "cuda_graph_max_bs_decode") != 32 || get(fs, "cuda_graph_max_bs") != nil || get(fs, "tp_size") != 4 {
 		t.Errorf("--cuda-graph-max-bs became %v, want the decode graphs' largest batch", fs)

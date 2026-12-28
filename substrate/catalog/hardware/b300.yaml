@@ -22,6 +22,8 @@ HostCPU: x86
 _comment_layered: "Micro-architecture facts read only by the layered core. TF32 is half the BF16 rate and FP32 75 TFLOPS (NVIDIA HGX platform page, 600 TFLOPS for 8 GPUs); L2 126 MB (NVIDIA Blackwell Tuning Guide). Registers, shared memory and its rate per SM are the Hopper values, assumed."
 TFlopsTF32: 1125
 TFlopsFP32: 75
+_comment_smclock: "SMClockMHz is the highest SM clock the driver reports. Source: the nvidia-smi clocks of a B300 server listed in https://sixrackunits.substack.com/p/b300-field-notes-for-the-ai-infraperformance; NVIDIA publishes no figure of its own."
+SMClockMHz: 2032
 L2CacheMiB: 126
 SharedMemoryKiBPerSM: 228
 RegistersPerSM: 65536

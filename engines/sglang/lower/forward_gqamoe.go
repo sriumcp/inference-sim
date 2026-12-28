@@ -84,9 +84,9 @@ func lowerGQAMoE(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph, 
 		f.attentionRow = rowFA3GQA
 	}
 	if gptOss {
-		f.expertsRow, f.mode, f.aligned = rowTRTExperts, 0, shapeflag.ActFP8Group
+		f.expertsRow, f.mode, f.aligned = rowTRTExperts, shapeflag.QuantizedApart, shapeflag.ActFP8Group
 		if f.sm90 {
-			f.expertsRow, f.aligned = rowFICutlass, shapeflag.ActivationClampedGLU
+			f.expertsRow, f.mode, f.aligned = rowFICutlass, 0, shapeflag.ActivationClampedGLU
 		}
 	}
 	if b := a.FlashinferAllreduceFusionBackend; b != nil && *b == "auto" && tp > 1 {
@@ -104,6 +104,9 @@ func lowerGQAMoE(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph, 
 		k, err := blissglang.LayeredImplementation(string(r.prim), r.lib, r.variant, sm)
 		if err != nil && f.err == nil {
 			f.err = err
+		}
+		if rel.SerialDeepGEMM && r == rowDeepGEMM {
+			k = serialDeepGEMM(k)
 		}
 		if rel.WideDeepGEMM && !f.sm90 && r == rowDeepGEMM {
 			k = wideDeepGEMM(k)
@@ -218,7 +221,7 @@ func (f *gqaMoEForward) block(i int, kind *model.LayerKind) error {
 	if router == nil || ex == nil || ex.TopK <= 0 || ex.N%f.tp != 0 {
 		return fmt.Errorf("layer 6 (engine lowering): layer kind %q lacks its router or experts, or does not shard over %d ranks", kind.ID, f.tp)
 	}
-	s := plan.PrimitiveShape{M: ex.TopK, N: ex.N * f.ep / f.tp, K: f.H, Heads: f.mode, HeadDim: f.aligned, KVHeads: f.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: fp8Block128}
+	s := plan.PrimitiveShape{M: ex.TopK, N: ex.N * f.ep / f.tp, K: f.H, Heads: f.mode, HeadDim: f.aligned, KVHeads: f.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: fp8Block128}
 	if f.arch == archMiniMaxM2 {
 		if s.N%fp8BlockEdge != 0 {
 			return fmt.Errorf("layer 6 (engine lowering): layer kind %q: a rank's %d expert rows are no whole number of the checkpoint's scale blocks, which SGLang refuses; serve with --ep %d", kind.ID, s.N, f.tp)

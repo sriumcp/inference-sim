@@ -138,6 +138,11 @@ def natural(ins, lab):
     return L, reach
 
 
+def aligned(fn, sig):
+    """The marks Triton's launcher puts on these calls: every pointer and stride is a multiple of 16."""
+    return {(i,): [["tt.divisibility", 16]] for i, n in enumerate(fn.arg_names) if sig[n] != "constexpr" and ("*" in sig[n] or n.startswith("stride"))}
+
+
 def build(fn, types, const, opt, cap, tag):
     sig = {}
     cons = {}
@@ -160,7 +165,7 @@ def build(fn, types, const, opt, cap, tag):
             sig[n] = "fp32"
         else:
             raise SystemExit("arg " + n)
-    k = triton.compile(ASTSource(fn, sig, cons), target=GPUTarget("cuda", cap, 32), options=opt)
+    k = triton.compile(ASTSource(fn, sig, cons, aligned(fn, sig)), target=GPUTarget("cuda", cap, 32), options=opt)
     a = k.asm
     p = os.path.join(OUT, tag)
     open(p + ".cubin", "wb").write(a["cubin"])

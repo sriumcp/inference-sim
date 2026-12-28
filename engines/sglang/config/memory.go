@@ -55,6 +55,7 @@ func (r *resolver) applyCudaGraphCompatibility() {
 	if r.cgLocked[[2]string{"prefill", "backend"}] {
 		return
 	}
+	r.disablePrefillCudaGraphForRelease()
 	if r.cfg.PpSize > 1 && r.cfg.CudaGraphConfig.Prefill.Backend == backendBreakable {
 		r.declare("_apply_cuda_graph_compatibility", "cuda_graph_config",
 			r.cfg.CudaGraphConfig.withPhase("prefill", func(p *PhaseConfig) { p.Backend = backendDisabled }))
@@ -63,6 +64,16 @@ func (r *resolver) applyCudaGraphCompatibility() {
 	if r.cfg.CudaGraphConfig.Prefill.Backend == backendBreakable {
 		r.disableBreakableIfIncompatible()
 	}
+}
+
+// disablePrefillCudaGraphForRelease is the server's release: an early one captures no prefill unless told to.
+func (r *resolver) disablePrefillCudaGraphForRelease() {
+	off := r.release.NoPrefillGraph || r.release.NoDraftPrefillGraph && r.cfg.SpeculativeAlgorithm != nil
+	if !off || r.cgLocked[[2]string{"prefill", "backend"}] || r.cfg.CudaGraphConfig.Prefill.Backend == backendDisabled {
+		return
+	}
+	r.declare("_handle_piecewise_cuda_graph", "cuda_graph_config",
+		r.cfg.CudaGraphConfig.withPhase("prefill", func(p *PhaseConfig) { p.Backend = backendDisabled }))
 }
 
 // disablePrefillCudaGraphForDeepseekTrtllmMla is disable_prefill_cuda_graph_for_deepseek_trtllm_mla
@@ -220,7 +231,7 @@ func (r *resolver) handleGPUMemorySettings() {
 	if pre.MaxBs == nil {
 		chunk := *r.cfg.ChunkedPrefillSize
 		if r.model.useMLA() {
-			chunk = min(8192, chunk)
+			chunk = min(r.release.MLAPrefillGraph, chunk)
 		}
 		pre.MaxBs = ptr(chunk)
 		if r.cfg.MaxTotalTokens != nil {

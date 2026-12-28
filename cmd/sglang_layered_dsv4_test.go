@@ -99,8 +99,8 @@ func TestSGLangDeepSeekV4StepsGrowWithTheirWork(t *testing.T) {
 // GIVEN the same deployments in pairs that differ in one thing
 // WHEN one step is priced on both
 // THEN a verify of four tokens costs more than a decode of one but less than four times it; four ranks are slower than
-// eight; and v0.5.14, which pads a rank's 16 heads to 64 where v0.5.13 pads them to 128, is faster than it by over 2%, but by
-// less, its launches alone, on a rank that holds all 128.
+// eight; and v0.5.14, which pads a rank's 16 heads to 64 where v0.5.13 pads them to 128, saves more of a
+// step there than, by its launches alone, on a rank that holds all 128.
 func TestSGLangDeepSeekV4ComparesDeployments(t *testing.T) {
 	eight, four := dsv4Price(t, dsv4Doc("b200", 8, 1, false, ""), 1), dsv4Price(t, dsv4Doc("b200", 4, 1, false, ""), 1)
 	drafting := dsv4Price(t, dsv4Doc("b200", 8, 1, false, dsv4Drafter), 1)
@@ -112,16 +112,15 @@ func TestSGLangDeepSeekV4ComparesDeployments(t *testing.T) {
 			t.Errorf("%d requests of %d tokens take %v on four ranks, %v on eight", len(b.Reqs), b.Reqs[0].Scheduled, y, x)
 		}
 	}
-	for _, c := range []struct {
-		tp, dp int
-		faster bool
-	}{{8, 1, true}, {1, 4, false}} {
+	var gains [2]float64
+	for i, c := range [2]struct{ tp, dp int }{{8, 1}, {1, 4}} {
 		older := dsv4Price(t, dsv4Doc("b200", c.tp, c.dp, false, ", sglang_build: v0.5.13"), c.dp)
 		newer := dsv4Price(t, dsv4Doc("b200", c.tp, c.dp, false, ", sglang_build: v0.5.14"), c.dp)
 		x, y := older(decodeBatch(64, 8192)), newer(decodeBatch(64, 8192))
-		if gain := 1 - float64(y)/float64(x); gain < 0 || (gain > 0.02) != c.faster {
-			t.Errorf("tp %d dp %d: v0.5.13 takes %v, v0.5.14 %v", c.tp, c.dp, x, y)
-		}
+		gains[i] = 1 - float64(y)/float64(x)
+	}
+	if gains[1] < 0 || gains[0] <= gains[1] {
+		t.Errorf("v0.5.14 saves %.4f of a step where a rank holds 16 heads, %.4f where it holds them all", gains[0], gains[1])
 	}
 }
 
@@ -142,48 +141,31 @@ func TestSGLangDeepSeekV4RefusesWhatItDoesNotLower(t *testing.T) {
 	}
 }
 
-// GIVEN the experts split over eight data-parallel ranks, and the same ranks sharing every expert
-// WHEN the pools are lowered and one step of 64 requests is priced on both
-// THEN whatever a layer sends to the experts' ranks it receives back, once and with the experts between the two; and the split
-// layout, whose ranks each run their own experts, is the faster one.
+// GIVEN the experts split over eight data-parallel ranks, which DeepGEMM's MegaMoE serves in one launch
+// WHEN the pool is lowered and one rank's step of 64 requests is priced
+// THEN no launch around the experts sends or returns tokens, since that one does both; and the step costs more as the other
+// ranks hand the experts more tokens, and more as the rank brings more of its own.
 func TestSGLangDeepSeekV4SplitExpertsReturnWhatTheySend(t *testing.T) {
 	split := dsv4Doc("b200", 1, 8, true, "")
 	in, _, err := sglangOpenDoc(split)
 	if err != nil {
 		t.Fatal(err)
 	}
-	trips := 0
-	away := map[int]bool{}
 	for i := range in.Lowered.Plan.Forward {
-		switch e := &in.Lowered.Plan.Forward[i]; e.Role {
-		case plan.RoleMoEDispatch:
-			if away[e.Layer] {
-				t.Errorf("layer %d sends its tokens twice", e.Layer)
-			}
-			away[e.Layer] = true
-		case plan.RoleExperts:
-			if !away[e.Layer] {
-				t.Errorf("layer %d runs the experts of tokens it did not send", e.Layer)
-			}
-		case plan.RoleMoECombine:
-			if !away[e.Layer] {
-				t.Errorf("layer %d receives what it did not send", e.Layer)
-			}
-			away[e.Layer] = false
-			trips++
+		if e := &in.Lowered.Plan.Forward[i]; e.Role == plan.RoleMoEDispatch || e.Role == plan.RoleMoECombine {
+			t.Errorf("layer %d also launches %s", e.Layer, e.Role)
 		}
 	}
-	for k, out := range away {
-		if out {
-			t.Errorf("layer %d never receives what it sent", k)
-		}
+	step := func(own, group int) float64 {
+		b := decodeBatch(own, 8192)
+		b.GroupTokens = group
+		return dsv4Price(t, split, 1)(b)
 	}
-	if trips == 0 {
-		t.Error("no layer reaches the experts of another rank")
+	if few, more := step(64, 128), step(64, 512); few >= more {
+		t.Errorf("a rank's step takes %v where the group brings 128 tokens and %v where it brings 512", few, more)
 	}
-	b := decodeBatch(64, 8192)
-	if x, y := dsv4Price(t, split, 8)(b), dsv4Price(t, dsv4Doc("b200", 1, 8, false, ""), 8)(b); x >= y {
-		t.Errorf("split experts take %v, shared ones %v", x, y)
+	if few, more := step(16, 512), step(64, 512); few >= more {
+		t.Errorf("16 requests take %v and 64 take %v", few, more)
 	}
 }
 
@@ -203,7 +185,7 @@ func stepsGrow(t *testing.T, name string, price func(kernel.Batch) float64, draf
 		"requests": {0, func(i int) kernel.Batch { return step(requests[i], 8192) }},
 		"contexts": {0, func(i int) kernel.Batch { return step(16, contexts[i]) }},
 		"prompts":  {0.01, func(i int) kernel.Batch { return chunkBatch(prompts[i], 0) }},
-		"depths":   {0.01, func(i int) kernel.Batch { return chunkBatch(4096, depths[i]) }},
+		"depths":   {0.01, func(i int) kernel.Batch { return chunkBatch(8192, depths[i]) }},
 	} {
 		for i := 1; i < 5; i++ {
 			if a, b := price(s.step(i-1)), price(s.step(i)); b < a*(1-s.slack) {

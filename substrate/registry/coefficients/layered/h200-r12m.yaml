@@ -202,6 +202,61 @@ coefficients:
         - {kind: measured_case, cite: "substrate/registry/experiments/invariance/breadth/results/breadth-h200_sxm-r11a-physical-safe.json (sha256 33551f3197836ecc7b979c2f4022da03fed1e63de3f0b9a6b5928d2872495343), forms.waves.theta and theta_sd: the round-3 waves-form fit (r11a, physical-safe map) over 34,964 H200 kernel rows in 179 families", role: primary}
       rationale: >-
         NVLink (via NVSwitch) bandwidth per GPU, busiest direction. exp(theta) with theta = 26.5416 (log, SI), posterior sd 0.0064 in log space.
+  - t_fork:
+      value: 1.7
+      units: us_per_dependency
+      method: measured
+      fitted: true
+      plausible: [0.2, 5.0]
+      scope: {hardware: [h200]}
+      sources:
+        - {kind: publication, cite: "https://github.com/vllm-project/vllm/pull/62771: the smallest shared-expert branch, run beside the routed experts, still adds 0.15 ms to a decode of one request over 88 layers on 8 H200", role: primary}
+      rationale: >-
+        the wait of a layer to start a second device stream and to join it. One published timing, on H200; the other GPUs take it unchanged.
+  - t_remote:
+      value: 1.112
+      units: us_per_hop
+      method: measured
+      fitted: true
+      plausible: [0.1, 10.0]
+      scope: {hardware: [h200]}
+      sources:
+        - {kind: publication, cite: "AISimulate collector tables comm/vllm/0.19.0 and 0.24.0 custom_allreduce_perf.parquet (graph rows of vLLM's custom all-reduce), https://github.com/ai-dynamo/aisimulate: H200, 2, 4 and 8 ranks, 68 rows", role: primary}
+      rationale: >-
+        a round trip to the other GPUs' memory over NVLink, every thread of a block waiting on one read. Fitted on H200 with the other two; checked on H100 of the same source (4 to 12%), never fitted.
+  - t_local:
+      value: 0.731
+      units: us_per_dependency
+      method: measured
+      fitted: true
+      plausible: [0.1, 10.0]
+      scope: {hardware: [h200]}
+      sources:
+        - {kind: publication, cite: "AISimulate collector tables comm/vllm/0.19.0 and 0.24.0 custom_allreduce_perf.parquet (graph rows of vLLM's custom all-reduce), https://github.com/ai-dynamo/aisimulate: H200, 2, 4 and 8 ranks, 68 rows", role: primary}
+      rationale: >-
+        a round trip to the GPU's own memory between two of those, waited for in the same way. Fitted on H200 with the other two; checked on H100 of the same source (4 to 12%), never fitted.
+  - t_barrier:
+      value: 0.753
+      units: us_per_hop
+      method: measured
+      fitted: true
+      plausible: [0.1, 10.0]
+      scope: {hardware: [h200]}
+      sources:
+        - {kind: publication, cite: "AISimulate collector tables comm/vllm/0.19.0 and 0.24.0 custom_allreduce_perf.parquet (graph rows of vLLM's custom all-reduce), https://github.com/ai-dynamo/aisimulate: H200, 2, 4 and 8 ranks, 68 rows", role: primary}
+      rationale: >-
+        the ranks' meeting at a flag each writes to every other, a block's start included. Fitted on H200 with the other two; checked on H100 of the same source (4 to 12%), never fitted.
+  - t_fence:
+      value: 1.2
+      units: us_per_hop
+      method: measured
+      fitted: true
+      plausible: [0.1, 10.0]
+      scope: {hardware: [h200]}
+      sources:
+        - {kind: publication, cite: "AISimulate collector tables comm/sglang/0.5.9 and 0.5.10 custom_allreduce_perf.parquet (graph rows under 8 MB), https://github.com/ai-dynamo/aisimulate: H200, 2 and 4 ranks", role: primary}
+      rationale: >-
+        the wait of a system-scope fence between the two stages of a pull all-reduce, a peer GPU. Checked on 8 ranks, which it was not fitted on.
   - link_alpha:
       value: 0.3285095263167701
       units: us_per_hop
@@ -336,6 +391,41 @@ coefficients:
         - {kind: measured_case, cite: "substrate/registry/experiments/invariance/attrib/DECODE_GAP.md §6, §8 (fit set and procedure); e2e/PREREG3.md amendment 4 (variant V1)", role: primary}
       rationale: >-
         one Python call frame of library code on the host (plan.HostCount.Frames), apart from an operation's dispatch (t_pyop).
+  - t_settle:
+      value: 550.0
+      units: us_per_step
+      method: transferred
+      transferred_from: hardware=b200
+      transfer_rule: 'unchanged: the same Python path of the engine; no speculative run on Hopper enters'
+      fitted: false
+      plausible: [50.0, 3000.0]
+      scope: {hardware: [h200], host_cpu: [x86]}
+      sources:
+        - {kind: measured_case, cite: "the b200 entry of the same name (layered/b200-family.yaml); no H200 record is used", role: primary}
+      rationale: >-
+        the time a speculative step takes, beside its passes, to accept a verify's tokens and hand them to the next pass.
+  - t_unrecorded:
+      value: 41.7
+      units: us_per_host_op
+      method: measured
+      fitted: false
+      plausible: [2.0, 150.0]
+      scope: {hardware: [h200], host_cpu: [x86]}
+      sources:
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/theta/unrecorded/fit.py (sha256 ab1fdd0c0d89d9224f44d8be57253aecb13965aa091beb386c89b96e1de53b4d): the median displayed time per recorded graph size in the start-up logs of 26 MiniMax-M3 and 100 MiniMax-M2.5 vLLM servers of InferenceX on h200, mean of the two models", role: primary}
+      rationale: >-
+        what issuing one operation costs the host in a pass that replays no recorded graph, beyond its dispatch (plan.HostCount.Unrecorded). Read from start-up, before any request is served; no benchmark result enters. The server clusters behind the logs differ by up to 1.8 times.
+  - t_view:
+      value: 0.36
+      units: us_per_host_op
+      method: measured
+      fitted: false
+      plausible: [0.05, 2.0]
+      scope: {hardware: [h200], host_cpu: [x86]}
+      sources:
+        - {kind: measured_case, cite: "substrate/registry/experiments/invariance/theta/r14/hostcpu.py (sha256 a47aee4b1e02b4741a7920bff504ff4f12f873c4cac2b9aa74580a925ccd1faf), torch 2.16.0 on an Intel Xeon at 2.10 GHz, CPU only: the mean of the 60 bindings counted in attrib/host_counts_l6.json attn.forward_flashinfer_xqa, 0.35 to 0.37 us", role: primary}
+      rationale: >-
+        one tensor-metadata or view binding on the host (plan.HostCount.Views), apart from an operation's dispatch (t_pyop). Not fitted to any serving run.
   - t_tok:
       value: 2.18
       units: us_per_token

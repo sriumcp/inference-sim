@@ -143,10 +143,10 @@ func (c *scoreCell) rendererWorkersFact() (runFact, bool) {
 }
 
 // cellReleases are the InferenceX nightlies whose layers are an older release's, with that release's minor number; layersRead
-// are those whose layers were read and are the pin's.
+// are those whose layers were read and are the pin's, all but the linears of the FlashInfer they require (0.6.15).
 var (
-	cellReleases = map[string]int{"nightly-3f0a91b": 26, "nightly-93d8f83": 24}
-	layersRead   = map[string]bool{"nightly-4080263": true}
+	cellReleases = map[string]int{"nightly-3f0a91b": 23, "nightly-93d8f83": 24}
+	layersRead   = map[string]string{"nightly-4080263": "linears-flashinfer-0.6.15", "nightly-5e35a6f": "linears-flashinfer-0.6.15", "nightly-e2fa285": "linears-flashinfer-0.6.15"}
 )
 
 // vllmRelease is the minor number of the vLLM release a cell ran on, false for a version that stands for none.
@@ -173,8 +173,13 @@ func (c *scoreCell) releaseEntries(t *translation) []score.Entry {
 	}
 	v := score.Text(c.Version)
 	minor, layersOnly, ok := c.vllmRelease()
-	if layersRead[v] {
-		return nil
+	if build, read := layersRead[v]; read {
+		if _, stated := t.Engine["vllm_build"]; stated {
+			return nil
+		}
+		t.Engine["vllm_build"] = build
+		return []score.Entry{{Key: "engine.linears", Run: v, BLIS: build, Knob: "scenario engine.vllm_build", Class: score.ClassExpressed,
+			Source: "vLLM source at the nightly's commit: requirements/cuda.txt flashinfer-python 0.6.15.post1"}}
 	}
 	if !ok || minor > 35 {
 		return []score.Entry{unreadRelease(v)}

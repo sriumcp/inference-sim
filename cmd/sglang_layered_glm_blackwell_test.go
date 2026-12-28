@@ -3,6 +3,7 @@
 package cmd
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -37,21 +38,18 @@ func prefills(n, tokens int) kernel.Batch {
 // GIVEN GLM-5 on B200 on two releases, of which v0.5.12 keeps every prefill sparse and v0.5.13 lets requests of at most
 // 2,048 rows attend whole
 // WHEN the same prompts are prefilled without a graph, and inside one
-// THEN the releases part over short requests alone, a request past the bound costs both the same, and a captured prefill,
-// which cannot choose, costs both the same however short its requests are.
+// THEN the releases part over short requests; by their launches alone, far less, past the bound and in a captured prefill,
+// which cannot choose.
 func TestSGLangGLMPrefillAttendsWholeByRelease(t *testing.T) {
 	const cache = "kv_cache_dtype: fp8_e4m3, dsa_prefill_backend: trtllm, dsa_decode_backend: trtllm, "
 	const eager, captured = cache + "cuda_graph_backend_prefill: disabled, ", cache + "cuda_graph_max_bs_prefill: 2048, "
-	before, after := glmBlackwell(t, eager+"sglang_build: v0.5.12"), glmBlackwell(t, eager+"sglang_build: v0.5.13")
-	if a, b := before(prefills(1, 8192)), after(prefills(1, 8192)); a != b {
-		t.Errorf("a request past the bound: %v and %v s", a, b)
+	parts := func(settings string, b kernel.Batch) float64 { // of the step's time, between the releases
+		x, y := glmBlackwell(t, settings+"sglang_build: v0.5.12")(b), glmBlackwell(t, settings+"sglang_build: v0.5.13")(b)
+		return math.Abs(float64(x)/float64(y) - 1)
 	}
-	if a, b := before(prefills(8, 1024)), after(prefills(8, 1024)); a == b {
-		t.Errorf("requests short enough to attend whole cost %v s on both releases", a)
-	}
-	before, after = glmBlackwell(t, captured+"sglang_build: v0.5.12"), glmBlackwell(t, captured+"sglang_build: v0.5.13")
-	if a, b := before(prefills(2, 512)), after(prefills(2, 512)); a != b {
-		t.Errorf("a captured prefill of short requests: %v and %v s", a, b)
+	short, long, held := parts(eager, prefills(8, 1024)), parts(eager, prefills(1, 8192)), parts(captured, prefills(2, 512))
+	if short < 3*max(long, held) {
+		t.Errorf("the releases part by %.4f over short requests, %.4f past the bound and %.4f inside a graph", short, long, held)
 	}
 }
 

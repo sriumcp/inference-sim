@@ -21,7 +21,7 @@
 //     context-parallel pipeline (T-precompute, M/N-precompute, fix-up, prefill) at and above it
 //     (V qwen_gdn_linear_attn.py:255-257,2752-2756 use_cp);
 //   - the same kernel and the one-token gated_delta_rule at compute capability 10, two CuTe DSL kernels whose clocks are
-//     fitted (trtform.CuteChunk, trtform.CuteDecode), with the choice of path read from FlashInfer 0.6.18
+//     fitted (trtform.CuteChunk) or counted (trtform.StateWalk), with the choice of path read from FlashInfer 0.6.18
 //     (gdn_kernels/delta_rule_dsl/varlen_helper.py);
 //   - the fused MTP verify (CUDA fused_gdn_decode_post_conv_mtp, V csrc/gdn/fused_gdn_decode_kernel.cu)
 //     for speculative rows.
@@ -37,6 +37,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/exceptions"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
@@ -243,6 +244,7 @@ func cuteChunk(s motif.Shape, sms int64) motif.Work {
 	f, n := &trtform.CuteChunk, motifs.Cdiv(l, chunk)
 	heads, over := float64(b*hv), float64(sms)
 	w := motif.NewWork()
+	w.Outside = &exceptions.ChunkRule
 	w.Grid, w.Units, w.Occ, w.Graph = over, over, 1, 0
 	w.Clocks = (f.Start + float64(n)*f.Step) * max(1, heads/over)
 	if b*hv*cutePieces < sms && s.Wide[0] == 0 {
@@ -254,15 +256,46 @@ func cuteChunk(s motif.Shape, sms int64) motif.Work {
 	return w
 }
 
-// cuteDecode is FlashInfer's gated_delta_rule at compute capability 10 over a request's tokens (trtform.CuteDecode): the
+// stateWalk is the block FlashInfer runs for units (requests times value heads) of q tokens (gdn_decode_bf16_state.py
+// gated_delta_rule, gated_delta_rule_mtp): the wide kernel's from 1024, 512 and, for a verify, 128 units, else the baseline's, of
+// the most rows that still fill the GPU four times.
+func stateWalk(units, q, sms int64) *trtform.StateWalk {
+	wide := trtform.StateWalkWide[:]
+	switch {
+	case units >= 1024:
+		return &wide[0]
+	case units >= 512:
+		return &wide[1]
+	case q > 1 && units >= 128:
+		return &wide[2]
+	case units <= 128:
+		return &trtform.StateWalkSmall
+	}
+	for i := range trtform.StateWalkBase {
+		if f := &trtform.StateWalkBase[i]; units*(headDim/f.Rows) >= 4*sms {
+			return f
+		}
+	}
+	return &trtform.StateWalkBase[len(trtform.StateWalkBase)-1]
+}
+
+// cuteDecode is FlashInfer's gated_delta_rule at compute capability 10 over a request's tokens. A block's four warps, one on each
+// scheduler, take a clock an instruction, and an SM's blocks follow each other; a lone block takes its dependent chain. The
 // state is read once and written after each token, in place or, for a verify, into the buffer of intermediate states.
 func cuteDecode(s motif.Shape, sms int64) motif.Work {
 	b, q, hk, hv := max(s.M, 1), max(s.Batch, 1), s.N, s.K
-	f, over := &trtform.CuteDecode, float64(sms)
+	f := stateWalk(b*hv, q, sms)
+	issue, chain := f.One, f.Path
+	if q > 1 {
+		issue = f.First + float64(f.Passes-1)*f.Turn + float64(f.Passes*q)*f.Token
+		chain = f.First + float64(f.Passes*q)*f.TokenPath
+	}
+	blocks := b * hv * (headDim / f.Rows)
 	w := motif.NewWork()
-	w.Grid, w.Units, w.Occ = over, over, 1
-	w.Clocks = float64(b*hv*q) / over * f.Head
-	w.HBM = float64(b*hv*headDim*headDim*stateWidth(s)*(1+q))*f.Read + float64(b*q*(2*hk+2*hv)*headDim*bf16)
+	on := float64(min(blocks, sms))
+	w.Grid, w.Units, w.Occ, w.Dep = on, on, 1, f.Trips
+	w.Clocks = max(float64(motifs.Cdiv(blocks, sms))*issue, chain)
+	w.HBM = float64(b*hv*headDim*headDim*stateWidth(s)*(1+q)) + float64(b*q*(2*hk+2*hv)*headDim*bf16)
 	return w
 }
 
@@ -500,18 +533,55 @@ func specVerify(s motif.Shape, dst []motif.Work) []motif.Work {
 	return append(dst, cu, k)
 }
 
-// tritonChunk is the Triton chunk_gated_delta_rule (trtform.TritonChunk): one program per (request, value head, chunk)
-// spread over the SMs, beside the walk over the longest request's chunks.
-func tritonChunk(s motif.Shape, dst []motif.Work) []motif.Work {
+// tritonChunk is the Triton chunk_gated_delta_rule (trtform.ChunkProgram): its launches in turn, each a program per
+// (request, value head, chunk) or a part of one, and the state scan, whose programs walk a request's chunks.
+func tritonChunk(s motif.Shape, sms int64, dst []motif.Work) []motif.Work {
 	b, l, hk, hv := max(s.M, 1), max(s.N, 1), s.Batch, s.Groups
-	f, nch := &trtform.TritonChunk, float64(motifs.Cdiv(l, chunk))
-	head := motif.NewWork()
-	head.Grid, head.Units, head.Occ, head.Clocks = 1, 1, 1, f.Launch+nch*f.Walk
+	n, t := motifs.Cdiv(l, chunk), float64(b*l)
+	heads, row := b*hv, float64(headDim*bf16)
+	q, v, tri := t*float64(hk)*row, t*float64(hv)*row, t*float64(hv*chunk*bf16)
+	states := t * float64(hv*headDim*headDim*bf16/chunk)
+	normed := motifs.Cdiv(b*l*hk, trtform.ChunkNormTokens)
+	times := func(n int64, bytes float64) float64 { return float64(n) * bytes }
+	of := func(p *trtform.ChunkProgram, programs int64, walked, hbm float64) {
+		dst = append(dst, chunkProgram(p, programs, sms, walked, hbm))
+	}
+	of(&trtform.ChunkSum, heads*n, 1, t*float64(hv*f32*2))
+	of(&trtform.ChunkNorm, normed, 1, times(2, q))
+	of(&trtform.ChunkNorm, normed, 1, times(2, q))
+	of(&trtform.ChunkSolve, heads*n, 1, q+times(2, tri))
+	of(&trtform.ChunkWU, heads*n, 1, tri+q+times(3, v))
+	of(&trtform.ChunkScan, heads*(headDim/trtform.ChunkScanRows), float64(n), q+times(3, v)+states+float64(heads*headDim*headDim*2*f32))
+	of(&trtform.ChunkOut, heads*n*(headDim/trtform.ChunkOutRows), 1, times(2, q)+times(3, v)+states)
+	for range trtform.ChunkZeroed {
+		z := motif.NewWork() // its bytes are written over by the program that fills it
+		z.Grid, z.Units, z.Occ = float64(sms), float64(sms), 1
+		dst = append(dst, z)
+	}
+	return dst
+}
+
+// chunkProgram is a launch of programs that each walk chunks in turn. An SM takes the longer of the dependent chain of the
+// programs it holds, whose loads share L2's rate, once for each time it fills, and of the issue slots of all of its programs.
+func chunkProgram(p *trtform.ChunkProgram, programs, sms int64, walked, hbm float64) motif.Work {
 	w := motif.NewWork()
-	w.Units = float64(b*hv) * nch
-	w.Grid, w.Occ, w.Clocks = w.Units, 1, f.Chunk
-	w.HBM, w.L2 = fiIO(b, l, hk, hv)
-	return append(dst, head, w)
+	each := float64(motifs.Cdiv(programs, sms))
+	w.Occ, w.HBM = 1, hbm
+	waves, share := math.Ceil(each/p.Held), min(each, p.Held)
+	w.Grid = float64(min(programs, sms))
+	w.Units = w.Grid * waves // a wave is what the SMs hold together
+	fills := waves
+	if walked > 1 {
+		fills = max(each/p.Held, 1) // a walk's programs do not end together
+	}
+	wait := trtform.FarDie + p.Products*trtform.ProductLatency
+	chain := fills * (p.Chain + wait + (walked-1)*(p.Step+wait))
+	if issue := each * (p.Issue + (walked-1)*p.StepIssue); issue > chain {
+		w.Clocks = issue / waves
+		return w
+	}
+	w.Tail, w.TailLoad = chain/waves, fills/waves*walked*share*p.Load
+	return w
 }
 
 func positive(name string, v ...int64) error {
@@ -587,7 +657,11 @@ func launches(k facts.KernelID) motifs.Func {
 			if err := positive("triton chunk", s.Batch, s.Groups); err != nil {
 				return dst, err
 			}
-			return tritonChunk(s, dst), nil // prefill only, and never in a graph
+			sms := int64(148)
+			if env != nil && env.SMs > 0 {
+				sms = int64(env.SMs)
+			}
+			return tritonChunk(s, sms, dst), nil // prefill only, and never in a graph
 		case KernelSpecVerify:
 			if err := positive("spec verify", s.K, s.Batch, s.Groups, s.Wide[0]); err != nil {
 				return dst, err

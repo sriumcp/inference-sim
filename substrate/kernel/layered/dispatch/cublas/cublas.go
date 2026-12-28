@@ -26,6 +26,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gate"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
 )
@@ -46,11 +47,14 @@ var (
 )
 
 // tf32Kernels are the candidates where TF32 is allowed: the TF32 GEMM by its split (its tile is the motif's), and the
-// fp32 GEMM, which the setting does not forbid; the least at θ runs.
+// fp32 GEMM, which the setting does not forbid; the least at θ runs. The splits past 4 are those FlashInfer PR 9694's
+// timings of cuBLAS's TF32 GEMM need (GB300, 1 to 512 rows; no public source states cuBLAS's own).
 var tf32Kernels = [...]facts.Instance{
 	{Kernel: gate.KernelLinearTF32, Split: 1},
 	{Kernel: gate.KernelLinearTF32, Split: 2, Config: 1},
 	{Kernel: gate.KernelLinearTF32, Split: 4, Config: 2},
+	{Kernel: gate.KernelLinearTF32, Split: 8, Config: 3},
+	{Kernel: gate.KernelLinearTF32, Split: 16, Config: 4},
 	{Kernel: gate.KernelLinear},
 }
 
@@ -75,6 +79,43 @@ func Candidates(k int64, dst []facts.Instance) []facts.Instance {
 	return dst
 }
 
+// pairTiles are the configurations of the bf16 pair kernels (sm_100 tst, _2cta, TNT) that the pinned cuBLAS's recorded names
+// state: the weight tile, the token tile and the pipeline stages.
+var pairTiles = [...]nvjetTile{
+	{64, 16, 16}, {64, 32, 16}, {64, 48, 16}, {64, 64, 16}, {64, 80, 16}, {64, 96, 15}, {64, 112, 14}, {64, 128, 13}, {64, 144, 12}, {64, 160, 11}, {64, 176, 11}, {64, 192, 10}, {64, 208, 10}, {64, 224, 9}, {64, 240, 9}, {64, 256, 8}, {64, 512, 5},
+	{128, 16, 12}, {128, 32, 11}, {128, 48, 11}, {128, 64, 10}, {128, 80, 10}, {128, 96, 9}, {128, 112, 9}, {128, 128, 8}, {128, 144, 8}, {128, 160, 8}, {128, 176, 7}, {128, 192, 7}, {128, 208, 7}, {128, 224, 7}, {128, 240, 6}, {128, 256, 6}, {128, 288, 6}, {128, 352, 5},
+	{192, 16, 8}, {192, 32, 8}, {192, 48, 7}, {192, 64, 7}, {192, 80, 7}, {192, 96, 7}, {192, 112, 6}, {192, 128, 6}, {192, 144, 6}, {192, 160, 6}, {192, 176, 6}, {192, 192, 5}, {192, 208, 5}, {192, 224, 5}, {192, 240, 5}, {192, 256, 5}, {192, 288, 5},
+	{256, 16, 6}, {256, 32, 6}, {256, 48, 6}, {256, 64, 5}, {256, 80, 5}, {256, 96, 5}, {256, 112, 5}, {256, 128, 5}, {256, 144, 5}, {256, 160, 5}, {256, 176, 4}, {256, 192, 4}, {256, 208, 4}, {256, 224, 4}, {256, 240, 4}, {256, 256, 4},
+	{320, 64, 4}, {320, 128, 4}, {320, 192, 4},
+	{384, 16, 4}, {384, 32, 4}, {384, 48, 4}, {384, 64, 4}, {384, 80, 3}, {384, 96, 3}, {384, 160, 3},
+	{448, 64, 3},
+	{512, 16, 3}, {512, 32, 3}, {512, 48, 3}, {512, 64, 3}, {512, 128, 2},
+}
+
+// Tiled appends to dst the candidates on compute capability 10 that can run depth s.K and win at some M from s.M to hi: each
+// pair kernel, by split and schedule, less those whose tile of tokens another of the same weight tile covers hi with. The two
+// make the same grid at every such M and read the same rows, and the larger computes and writes more.
+func Tiled(s *motif.Shape, hi int64, dst []facts.Instance) []facts.Instance {
+	i, k := 0, s.K
+	for n, t := range pairTiles {
+		if n > 0 && pairTiles[n-1].W == t.W && int64(pairTiles[n-1].T) >= hi {
+			i += 2 * len(splits)
+			continue
+		}
+		for _, sp := range splits {
+			for ps := uint8(0); ps < 2; ps++ {
+				c := facts.Instance{Kernel: gemm.KernelCublas, Config: facts.ConfigID(i), Tile: [3]uint16{t.T, t.W, gemm.BK},
+					Stages: uint8(t.Stages), Split: sp, Algo: ps | gemm.AlgoTiled}
+				i++
+				if gemm.Valid(c, k) {
+					dst = append(dst, c)
+				}
+			}
+		}
+	}
+	return dst
+}
+
 // Choose is the rule: at M <= SmallM off compute capability 10, nvjet's small-M heuristic on the step's SMs; above, the
 // argmin at θ over Candidates(K) (Round3).
 func Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
@@ -87,7 +128,10 @@ func Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) 
 		}
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: gate.KernelLinear}), nil
 	}
-	if s := &q.Desc.Shape; NvjetSmallM && s.M <= SmallM && !strings.HasPrefix(q.Row.Arch, "sm_10") {
+	if strings.HasPrefix(q.Row.Arch, "sm_10") {
+		return least(q, env, Tiled)
+	}
+	if s := &q.Desc.Shape; NvjetSmallM && s.M <= SmallM {
 		if q.Ctx.SMs <= 0 {
 			return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s %s at M %d needs the step's SMs, got %d", q.Row.Library, q.Row.Variant, s.M, q.Ctx.SMs)
 		}
@@ -110,8 +154,18 @@ func Round3(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) 
 	if q.Desc.Kind != dispatch.ProblemGEMM {
 		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s %s runs GEMMs, not problem kind %d", q.Row.Library, q.Row.Variant, q.Desc.Kind)
 	}
+	return least(q, env, generic)
+}
+
+// generic is Candidates, whatever M.
+func generic(s *motif.Shape, _ int64, dst []facts.Instance) []facts.Instance {
+	return Candidates(s.K, dst)
+}
+
+// least is the argmin at θ over cands.
+func least(q *dispatch.Query, env dispatch.Env, cands dispatch.Candidates) (dispatch.KernelChoice, error) {
 	if b, ok := env.(dispatch.BoundEnv); ok {
-		in, ok, err := b.Contenders(dispatch.RangeOf(q.Desc.Shape.M), Candidates, gemm.CublasRange)
+		in, ok, err := b.Contenders(dispatch.RangeOf(q.Desc.Shape.M), cands, gemm.CublasFloor, gemm.CublasRange)
 		if err != nil {
 			return dispatch.KernelChoice{}, err
 		}
@@ -119,7 +173,7 @@ func Round3(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) 
 			return dispatch.Argmin(in, env)
 		}
 	}
-	return dispatch.Argmin(Candidates(q.Desc.Shape.K, nil), env)
+	return dispatch.Argmin(cands(&q.Desc.Shape, max(q.Desc.Shape.M, 1), nil), env)
 }
 
 // Set is the rule keyed by both rows.

@@ -37,6 +37,8 @@ type Routing struct {
 	// Spread is how unevenly the experts are used, in thousandths: an expert's pick probability is
 	// Beta(a, a(E/k - 1)) across experts, a = Spread/1000, so its count is beta-binomial. 0 is uniform.
 	Spread int64
+	// Growth makes Spread that of model.SpreadTokens tokens: over n independent tokens a is Spread/1000 (n/SpreadTokens)^(Growth/1000).
+	Growth int64
 	// Fresh is how many of the tokens pick their experts independently of the others, in thousandths of T; 0 is all of them.
 	// The tokens of one request that a step runs in a row pick alike (FreshOfRuns).
 	Fresh int64
@@ -67,9 +69,12 @@ func (r Routing) busiest() float64 {
 	return max(most, mean)
 }
 
-// beta is the spread's Beta parameters (a, b); a 0 is uniform routing.
-func (r Routing) beta() (a, b float64) {
+// beta is the Beta parameters (a, b) of the spread over n independent tokens; a 0 is uniform routing.
+func (r Routing) beta(n float64) (a, b float64) {
 	a = plan.SpreadOf(r.Spread)
+	if r.Growth != 0 {
+		a *= math.Pow(max(n, 1)/model.SpreadTokens, plan.SpreadOf(r.Growth))
+	}
 	return a, a * float64(r.E-r.K) / float64(r.K)
 }
 
@@ -94,7 +99,7 @@ func (r Routing) independent(n int64) float64 {
 
 // logMiss is log P(an expert receives none of n independent tokens).
 func (r Routing) logMiss(n float64) float64 {
-	a, b := r.beta()
+	a, b := r.beta(n)
 	if a == 0 {
 		_, _, lq := r.p()
 		return n * lq
@@ -226,7 +231,7 @@ var rescaleAt = math.Ldexp(1, rescale+1)
 // underflows for a long prompt, and a term that outgrows the floats moves its size into scale.
 func (r Routing) tiles(n, add, bm int64) float64 {
 	p, _, _ := r.p()
-	al, be := r.beta()
+	al, be := r.beta(float64(r.T))
 	if al > 0 {
 		if v, ok := spreadTiles(al, be, n, add, bm); ok {
 			return math.Exp(r.logMiss(float64(n)) + math.Log(v))

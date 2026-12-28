@@ -4,6 +4,7 @@ package deepgemm
 
 import (
 	"fmt"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/memo"
 )
@@ -67,3 +68,6 @@ func fewestWaves(q [4]int64) (Config, error) {
 	cfg.Stages = min(Stages(bm, bn/cfg.ClusterM, k), wideStages)
 	return cfg, nil
 }
+
+// SerialVersion is the version a row states for a release that leaves DeepGEMM's dependent launches off.
+const SerialVersion = plan.NoDependentLaunch

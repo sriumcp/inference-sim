@@ -112,10 +112,17 @@ func allFields(a, b motif.Work) map[string][2]float64 {
 	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
 	out := map[string][2]float64{}
 	for i := 0; i < va.NumField(); i++ {
+		if va.Field(i).Kind() != reflect.Float64 {
+			continue // Outside, a note on the price
+		}
 		out[va.Type().Field(i).Name] = [2]float64{va.Field(i).Float(), vb.Field(i).Float()}
 	}
 	return out
 }
+
+// recounted are the fields of a fused_moe launch that the motif reads from the compiled kernel (trtform.FusedBlocks), where
+// round 3 estimated them: how long a block's own work takes, and the lines it reads from the L2.
+var recounted = map[string]bool{"Dep": true, "UGdep": true, "UChain": true, "UClocks": true, "MemSerial": true, "L2": true}
 
 // drawnFields are the fields of a fused_moe launch that depend on the routing draw (round 3 averaged five
 // seeded uniform draws, the motif takes the closed-form expectation): with naive block assignment only the
@@ -144,7 +151,8 @@ func drawnFields(name string, naive bool) map[string]bool {
 // except: the dependent round trips of the streaming kernels (the shared elementwise convention, motifs.Stream,
 // states none; lower_moe.py ew states one), and the fused_moe fields that depend on the routing draw away from
 // one token, which are reported and bounded; at one token the op's (G, H) at the fixture's θ equal round 3's
-// with the streaming trips adjusted.
+// with the streaming trips adjusted; and the fused_moe fields the motif now reads from the compiled kernel (recounted),
+// whose laws motif/moe's own tests state.
 func TestTritonExpertsMatchRound3(t *testing.T) {
 	fx := loadMinimax(t)
 	c := &fx.Configs[0]
@@ -180,7 +188,14 @@ func TestTritonExpertsMatchRound3(t *testing.T) {
 		for i, la := range ref.Launches {
 			adj[i] = la.Work()
 			drawn := drawnFields(la.Name, naive)
+			fused := strings.HasPrefix(la.Name, "fused_moe_")
+			if fused {
+				adj[i] = got[i]
+			}
 			for f, v := range allFields(got[i], la.Work()) {
+				if fused && recounted[f] {
+					continue
+				}
 				if f == "Dep" && streaming[la.Name] {
 					if v[0] != 0 || v[1] != 1 {
 						t.Errorf("%s %s: dependent trips %v, want 0 against round 3's 1", tag, la.Name, v)

@@ -87,15 +87,18 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): weight format %+v has no TRT-LLM lowering", l.Layer, l.Shape.Format)
 	}
 	s := motif.Shape{M: t, N: n, K: h, Batch: k, Groups: e, In: in, Out: out, Flags: g,
-		Alike: min(int64(c.GroupAlikeTokens), t), Spread: int64(l.Shape.Spread)}
+		Alike: min(int64(c.GroupAlikeTokens), t), Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth)}
 	if l.Shape.Format == MXFP8 {
 		s.Flags |= mm.FlagMicroscaled // Fp8QuantizationType.MxFp8 (trtllm_fp8_moe.py@3b3ffc97)
 	}
-	if in == plan.DtypeMXFP4 && l.Shape.KVHeads <= 1 && l.Shape.Heads&shapeflag.TRTStepRate != 0 {
-		s.Flags |= mm.FlagStepRate
-	}
 	if l.Shape.Heads&shapeflag.Untuned != 0 {
 		s.Flags |= mm.FlagUntuned
+	}
+	if l.Shape.Heads&shapeflag.PaddedToTile != 0 {
+		s.Flags |= mm.FlagPaddedToTile
+	}
+	if l.Shape.Heads&shapeflag.RoutesApart != 0 {
+		s.Flags |= mm.FlagRoutesApart
 	}
 	if ep := int64(l.Shape.KVHeads); ep > 1 {
 		if l.Shape.Heads&shapeflag.OwnTokens == 0 {
@@ -115,7 +118,28 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	if l.Shape.Heads&shapeflag.TunedBelow != 0 {
 		s.Wide[0] = tunedAt(s.M, int64(l.Shape.Window))
 	}
+	mega := l.Shape.Heads&shapeflag.MegaMoE != 0
+	if mega {
+		s.Flags |= mm.FlagMegaMoE
+	}
+	if l.Shape.Heads&shapeflag.CastsBias != 0 {
+		dst = append(dst, stream(o.Row(l), e, e*fp32, e*bf16, 0, 0, g))
+	}
+	if !mega && l.Shape.Heads&shapeflag.QuantizedApart == 0 {
+		// A rank quantizes its own rows, then gathers the group's (prepare_finalize/naive_dp_ep.py).
+		before := len(dst)
+		dst = quantizer(o.Row(l), l.Shape, out, t, s.M, h, g, dst)
+		s.Linked = len(dst) > before && g != 0 && l.Shape.Heads&shapeflag.LinkedToQuantizer != 0
+	}
 	experts := problem(o.Row(l), dispatch.ProblemGroupedGEMM, s)
+	if mega {
+		// The engine picks the experts of this rank's rows in a launch of its own.
+		rRoute, err := o.RowIn(l, Routing.Library, Routing.Variant)
+		if err != nil {
+			return dst, err
+		}
+		return append(dst, problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, Flags: g}), experts), nil
+	}
 	if l.Shape.Heads&shapeflag.SeparateSelection == 0 {
 		return append(dst, experts), nil
 	}
@@ -180,7 +204,38 @@ var MXFP8 = units.QuantFormat{PayloadBits: 8, ScaleBits: 8, BlockElements: 32}
 // NVFP4 is the 4-bit format with an e4m3 scale per 16 elements, whose activations are NVFP4 too.
 var NVFP4 = units.QuantFormat{PayloadBits: 4, ScaleBits: 8, BlockElements: 16}
 
-const bf16 = 2
+const (
+	bf16 = 2
+	fp32 = 4
+)
+
+// quantizer is what the engine launches to quantize the experts' activations before it calls FlashInfer: vLLM's
+// moe_kernel_quantize_input (fused_moe/utils.py@3b3ffc97) and SGLang's moe_runner/flashinfer_trtllm.py. Block FP8 takes a
+// second launch, the copy of the scales to one row a block over all the experts' rows (a1q_scale.t().contiguous()), unless
+// the quantizer writes them in that order. bf16 activations need neither.
+func quantizer(row facts.RowID, shape plan.PrimitiveShape, act plan.Dtype, rows, all, h int64, g uint32, dst []op.Problem) []op.Problem {
+	const (
+		quantOps = 5  // scale, clamp and round an element, as humming's
+		word     = 4  // an fp32 scale
+		block    = 16 // elements under one scale byte in NVFP4
+		micro    = 32 // and in MXFP8
+	)
+	in := rows * h
+	switch {
+	case act == plan.DtypeNVFP4:
+		return append(dst, stream(row, in, in*bf16, in/2+in/block, quantOps, 0, g))
+	case act != plan.DtypeFP8:
+		return dst
+	case shape.Format != FP8Block128:
+		return append(dst, stream(row, in, in*bf16, in+in/micro, quantOps, 0, g))
+	}
+	dst = append(dst, stream(row, in, in*bf16, in+in/shapeflag.ActFP8Group*word, quantOps, 0, g))
+	if shape.Heads&shapeflag.ScalesInOrder == 0 {
+		scales := all * h / shapeflag.ActFP8Group
+		dst = append(dst, stream(row, scales, scales*word, scales*word, 0, 0, g))
+	}
+	return dst
+}
 
 func init() {
 	forward.RegisterRole(plan.RoleExperts, forward.Role{Counts: counts})
@@ -271,7 +326,7 @@ func problems(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 	gemm := func(row facts.RowID, nn, kk int64, down bool) op.Problem {
 		// The group's alike dummy rows route as one pattern (kernel.Batch.GroupAlikeTokens).
 		s := motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, In: in, Out: plan.DtypeBF16, Flags: g | wflags,
-			Alike: min(int64(c.GroupAlikeTokens), t), Spread: int64(l.Shape.Spread)}
+			Alike: min(int64(c.GroupAlikeTokens), t), Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth)}
 		if down {
 			s.Flags |= mm.FlagDown
 		}
@@ -283,14 +338,17 @@ func problems(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 		ip := roundUp(n, 64)
 		row := o.Row(l)
 		route := motif.Shape{M: t, Batch: k, Groups: e, Flags: g}
-		if l.Shape.Heads >= shapeflag.OAILibrary36 {
-			wflags |= mm.FlagLibrary36
-		}
-		if l.Shape.Heads == shapeflag.OAILibrary36Rebuild {
+		if l.Shape.Heads&shapeflag.OAIRebuild != 0 {
 			route.Flags |= mm.FlagRebuild
 		}
+		up, down := gemm(row, 2*ip, h, false), gemm(row, h, ip, true)
+		if l.Shape.Heads&shapeflag.OAIKernels36 != 0 {
+			for _, s := range []*motif.Shape{&route, &up.Desc.Shape, &down.Desc.Shape} {
+				s.Flags |= mm.FlagKernels36
+			}
+		}
 		dst = append(dst, problem(row, dispatch.ProblemScan, route),
-			gemm(row, 2*ip, h, false), gemm(row, h, ip, true),
+			up, down,
 			problem(row, dispatch.ProblemReduction, motif.Shape{M: t, N: h, Batch: k, Flags: g}))
 		return dst, nil
 	case Humming:
@@ -433,7 +491,7 @@ func hummingEP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, 
 	quantized := func(rows, width int64) int64 { return rows * (width + width/shapeflag.ActFP8Group*word) }
 	gemm := func(nn, kk int64, flags uint32) op.Problem {
 		return problem(o.Row(l), dispatch.ProblemGroupedGEMM, motif.Shape{M: tg, N: nn, K: kk, Batch: k, Groups: e,
-			Spread: int64(l.Shape.Spread), Busy: busy, In: plan.DtypeMXFP4, Out: plan.DtypeBF16, Flags: g | flags | mm.FlagActFP8 | mm.EPFlags(ep)})
+			Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth), Busy: busy, In: plan.DtypeMXFP4, Out: plan.DtypeBF16, Flags: g | flags | mm.FlagActFP8 | mm.EPFlags(ep)})
 	}
 	index := stream(rEw, all, all*word, all*word, 1, 0, g)
 	dst = append(dst,
@@ -487,7 +545,7 @@ func marlinEP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h
 	}
 	gemm := func(row facts.RowID, nn, kk int64, down bool) op.Problem {
 		// tl tokens over el experts leave an expert idle nearly as often as the group's tokens over all e do, at any spread.
-		s := motif.Shape{M: tl, N: nn, K: kk, Batch: k, Groups: el, Spread: int64(l.Shape.Spread), In: in, Out: plan.DtypeBF16, Flags: g | wflags, Wide: local}
+		s := motif.Shape{M: tl, N: nn, K: kk, Batch: k, Groups: el, Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth), In: in, Out: plan.DtypeBF16, Flags: g | wflags, Wide: local}
 		if down {
 			s.Flags |= mm.FlagDown
 		}

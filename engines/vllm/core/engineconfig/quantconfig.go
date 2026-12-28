@@ -52,12 +52,21 @@ func (q *QuantSpec) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
+// MXFP8MoEActivation is whether the block states MXFP8 activations for the experts of a checkpoint that is already
+// quantized, and nothing else: {"moe": {"activation": "mxfp8"}}. vLLM merges it into the checkpoint's own method, which
+// then selects a kernel with that activation (oracle/mxfp4.py:361-364, 614-631@3b3ffc97).
+func (e Engine) MXFP8MoEActivation() bool {
+	qc := e.QuantizationConfig
+	return e.Quantization != "online" && qc != nil && qc.Linear == nil && qc.MoE != nil && qc.MoE.Weight == "" &&
+		qc.MoE.Activation != nil && *qc.MoE.Activation == "mxfp8"
+}
+
 // OnlineMoEWeight is the weight key quantization "online" quantizes the routed experts to, and
 // whether the linear layers stay as stored; "" when the block does not quantize experts online.
 // A key outside the ones modelled is an error naming it.
 func (e Engine) OnlineMoEWeight() (string, error) {
 	if e.Quantization != "online" {
-		if e.QuantizationConfig != nil {
+		if e.QuantizationConfig != nil && !e.MXFP8MoEActivation() {
 			return "", fmt.Errorf("quantization_config is read only with quantization \"online\" here; " +
 				"vLLM merges it into a shorthand's config, which is not modelled (vllm/config/quantization.py:333-360@3b3ffc97)")
 		}

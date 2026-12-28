@@ -29,6 +29,8 @@ NVLinkMulticast: true
 _comment_layered: "Micro-architecture facts read only by the layered core. TF32 is half the BF16 rate (TFlopsBF16 here); FP32 80 TFLOPS is GB200's (hardware/gb200-nvl72.yaml), assumed because the two parts state the same BF16 rate; L2 126 MB (NVIDIA Blackwell Tuning Guide). Registers, shared memory and its rate per SM are the Hopper values, assumed."
 TFlopsTF32: 1250
 TFlopsFP32: 80
+_comment_smclock: "SMClockMHz is the highest SM clock the driver reports. Source: NVIDIA k8s-test-infra, the nvidia-smi capture of a GB300 tray (https://github.com/NVIDIA/k8s-test-infra, pkg/gpu/mocknvml/configs/mock-nvml-config-gb300.yaml)."
+SMClockMHz: 2070
 L2CacheMiB: 126
 SharedMemoryKiBPerSM: 228
 RegistersPerSM: 65536

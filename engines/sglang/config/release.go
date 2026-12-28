@@ -47,6 +47,14 @@ type Release struct {
 	// SplitDecodeConv: a gated delta net's decode splits its projections and then runs the convolution, in two launches;
 	// v0.5.19 does both in one (fused_qkvzba_causal_conv1d_update_contiguous, SGLANG_ENABLE_GDN_DECODE_FUSED_PROJ_CONV).
 	SplitDecodeConv bool
+	// NoPrefillGraph: a launch that does not ask for prefill graphs has none (enable_piecewise_cuda_graph is False,
+	// server_args.py:604@v0.5.9); NoDraftPrefillGraph: nor has one that speculates (_handle_piecewise_cuda_graph's rule 2,
+	// :1088@v0.5.10, gone from v0.5.11).
+	NoPrefillGraph, NoDraftPrefillGraph bool
+	// MLAPrefillGraph is the most tokens a latent-attention model's prefill graphs capture where no argument says so: 2,048
+	// to v0.5.22 (server_args.py:1514-1521@v0.5.12, arg_groups/memory_hook.py:240@v0.5.22), 8,192 from v0.5.23 (:238). A
+	// longer prefill runs without a graph, and so multi-head.
+	MLAPrefillGraph int
 	// NoFlashInferPrefill: a gated delta net's prefill never defaults to FlashInfer's chunked delta rule; v0.5.16 defaults
 	// to it on Blackwell for chunks of at most 8192 tokens (maybe_set_default_flashinfer_gdn_prefill, linear/gdn_backend.py).
 	NoFlashInferPrefill bool
@@ -69,6 +77,15 @@ type Release struct {
 	// of one step and walks every request's accepted tokens (speculative/eagle_worker.py:278-337, spec_info.py:59@v0.5.9);
 	// v0.5.13 drops that worker and runs EAGLEWorkerV2 with and without overlap.
 	SerialDraftWorker bool
+	// SerialQuantizer: the 8-bit quantizer is sgl_kernel's, which reads TRTLLM_ENABLE_PDL, unset; v0.5.16 compiles its own, a
+	// dependent launch (jit_kernel/per_token_group_quant_8bit.py).
+	SerialQuantizer bool
+	// SerialFP4Quantizer: the NVFP4 quantizer is SGLang's own (sgl_kernel, then jit_kernel/nvfp4.py scaled_fp4_quant), neither a
+	// dependent launch nor a trigger; v0.5.12 takes FlashInfer's, which is both (layers/quantization/fp4_utils.py).
+	SerialFP4Quantizer bool
+	// SerialLatentDecode: the latent decode is launched with enable_pdl=False (layers/attention/trtllm_mla_backend.py:690@v0.5.16);
+	// v0.5.17 makes it a dependent launch behind the cache write (:864).
+	SerialLatentDecode bool
 	// WholePromptTokenizer: the frontend tokenizes the whole prompt of every request, a conversation's earlier messages
 	// included. v0.5.23 caches each message's tokens (parallel_prompt_encode.py).
 	WholePromptTokenizer bool
@@ -86,9 +103,30 @@ type Release struct {
 	// PadsAllHeads: DeepSeek-V4's attention pads a rank's query heads to FlashMLA's 128 whenever the heads are split over
 	// ranks (layers/attention/deepseek_v4_backend.py@v0.5.12); v0.5.14 pads 64 or fewer to 64.
 	PadsAllHeads bool
-	// CutlassFP4Linears: the 4-bit linears run FlashInfer's CUTLASS build; v0.5.12 puts the CuTe DSL one first on Blackwell
-	// (layers/quantization/fp4_utils.py, backend "auto").
-	CutlassFP4Linears bool
+	// FlashInferLinears is the FlashInfer release whose 4-bit linears a release runs, by the names of ficutedsl.BuildOf: its CUTLASS
+	// build up to v0.5.11; v0.5.12 puts the CuTe DSL one first on Blackwell, and FlashInfer changed its tile rule in the versions
+	// v0.5.16 and v0.5.18 require (python/pyproject.toml).
+	FlashInferLinears string
+	// CopiesExpertScales: the block scales of the experts' activations are copied to one row a block after the quantizer;
+	// v0.5.14's quantizer writes them so (moe_runner/flashinfer_trtllm.py a_sf_t).
+	CopiesExpertScales bool
+	// CastsRoutingScores and CastsRoutingBias: DeepSeek's routing on FlashInfer's experts takes the scores in fp32, from a bf16
+	// gate, and the bias in bf16, from the fp32 one FP8 weights load (moe_runner/flashinfer_trtllm.py). RoutesApart: FlashInfer
+	// up to 0.6.7 routes them in two launches.
+	CastsRoutingScores, CastsRoutingBias, RoutesApart bool
+	// OneShapeFewRows: the kernel for a bf16 latent projection of at most 16 tokens takes DeepSeek-V3's shape alone; v0.5.15 takes
+	// any width of whole tiles (models/deepseek_v2.py use_min_latency_fused_a_gemm).
+	OneShapeFewRows bool
+	// ActivatesApart: an NVFP4 shared expert multiplies its gates and quantizes the result in launches of their own; on Blackwell
+	// v0.5.13 does both in the up product (SGLANG_ENABLE_NVFP4_GEMM_SWIGLU_FUSION).
+	ActivatesApart bool
+	// AddsSharedApart: the shared expert's output joins that of NVFP4 experts on FlashInfer's kernels in a launch of its own; v0.5.18
+	// adds it in the experts' last reduction in decode graphs (SGLANG_ENABLE_MOE_DEFERRED_FINALIZE), v0.5.21 up to 192 tokens
+	// (SGLANG_MOE_DEFERRED_FINALIZE_MAX_TOKENS; AddsSharedAtAnySize before it).
+	AddsSharedApart, AddsSharedAtAnySize bool
+	// SerialDeepGEMM: DeepGEMM's products wait for the quantization before them to end; v0.5.13 turns its dependent launches on
+	// (environ.py SGLANG_DEEPGEMM_PDL).
+	SerialDeepGEMM bool
 	// OneCTATopK: DeepSeek sparse attention picks a row's 2,048 cache rows in one CTA (fast_topk_transform_fused), whose time
 	// grows with the context; v0.5.15 runs DeepSeek-V4's top-k on decodes and verifies, a cluster of CTAs a row, and v0.5.19 on
 	// prefills (OneCTAPrefillTopK; layers/attention/dsa/dsa_topk_backend.py topk_transform).
@@ -96,6 +134,10 @@ type Release struct {
 	// AllReduceBuild names the custom all-reduce of a release that runs another than the pin's (kernels/dispatch
 	// customAR): the wheel's to v0.5.11, then the JIT one with the thresholds of v0.5.12 and of v0.5.16.
 	AllReduceBuild string
+	// ApartDeepSeekV4: the images of the deepseek_v4 branch, before it was merged into v0.5.12 (lmsysorg/sglang:deepseek-v4-hopper,
+	// -blackwell and -b300), launch apart what v0.5.12 fuses: the norm after each hyper-connection, and the norm, rotation and
+	// write of the queries, of the latent key and of the index's queries (srt/models/deepseek_v4.py, layers/attention/compressed).
+	ApartDeepSeekV4 bool
 	// LengthsOnGPU are the attention backends that take a step's sequence lengths from the GPU, by the names of
 	// attention_backend. For any other, the overlap scheduler of a speculating server copies the lengths to the host before
 	// it prepares a step, and so waits until the last verify has published them (decide_needs_cpu_seq_lens and
@@ -131,37 +173,46 @@ type change struct {
 // scheduler waits whatever the backend (AwaitsVerify). The all-reduce is dispatch_custom_allreduce's choice
 // (distributed/device_communicators/custom_all_reduce.py; v0.5.12 turns SGLANG_OPT_USE_CUSTOM_ALL_REDUCE_V2 on).
 var changes = []change{
-	{"", "v0.5.9", func(r *Release) { r.SplitDeltaNet, r.IndexedStateCommit, r.NoGemmaFusion = true, true, true }},
+	{"", "v0.5.9", func(r *Release) {
+		r.SplitDeltaNet, r.IndexedStateCommit, r.NoGemmaFusion, r.NoPrefillGraph = true, true, true, true
+	}},
+	{"", "v0.5.10", func(r *Release) { r.RoutesApart, r.NoDraftPrefillGraph = true, true }},
 	{"v0.5.10", "v0.5.12", func(r *Release) { r.NoWholeGLMPrefill = true }},
 	{"", "v0.5.11", func(r *Release) {
-		r.WideDeepGEMM, r.SplitIndexScale, r.TritonDraftExperts, r.CutlassFP4Linears = true, true, true, true
-		r.AllReduceBuild = AllReduceWheel
+		r.WideDeepGEMM, r.SplitIndexScale, r.TritonDraftExperts, r.ApartDeepSeekV4 = true, true, true, true
+		r.AllReduceBuild, r.FlashInferLinears, r.SerialFP4Quantizer = AllReduceWheel, "cutlass", true
 	}},
 	{"v0.5.11", "v0.5.13", func(r *Release) { r.PadsAllHeads = true }},
 	{"", "v0.5.12", func(r *Release) {
 		r.SerialDraftWorker, r.AwaitsVerify, r.NoBlackwellFlashInferVerify = true, true, true
 		r.LengthsOnGPU = nil
+		r.SerialDeepGEMM, r.CastsRoutingScores, r.ActivatesApart = true, true, true
 	}},
-	{"v0.5.12", "v0.5.15", func(r *Release) { r.AllReduceBuild = AllReduceV12 }},
-	{"", "v0.5.13", func(r *Release) { r.UncapturedDraftExtend = true }},
+	{"v0.5.12", "v0.5.15", func(r *Release) { r.AllReduceBuild, r.FlashInferLinears = AllReduceV12, "0.6.12" }},
+	{"", "v0.5.13", func(r *Release) { r.UncapturedDraftExtend, r.CopiesExpertScales, r.CastsRoutingBias = true, true, true }},
 	{"v0.5.13", "v0.5.13", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla"} }},
-	{"", "v0.5.14", func(r *Release) { r.SplitQueryKeyNorm, r.OneCTATopK = true, true }},
+	{"", "v0.5.14", func(r *Release) { r.SplitQueryKeyNorm, r.OneCTATopK, r.OneShapeFewRows = true, true, true }},
 	{"v0.5.14", "v0.5.14", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha"} }},
-	{"", "v0.5.15", func(r *Release) { r.NoFlashInferPrefill = true }},
+	{"", "v0.5.15", func(r *Release) { r.NoFlashInferPrefill, r.SerialQuantizer = true, true }},
+	{"", "v0.5.16", func(r *Release) { r.SerialLatentDecode = true }},
 	{"v0.5.15", "v0.5.15", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha", "dsa"} }},
 	{"v0.5.16", "v0.5.22", func(r *Release) { r.AllReduceBuild = AllReduceV16 }},
-	{"", "v0.5.17", func(r *Release) { r.SlowMaskedVerify = true }},
+	{"v0.5.16", "v0.5.16", func(r *Release) { r.FlashInferLinears = "0.6.14" }},
+	{"v0.5.17", "v0.5.17", func(r *Release) { r.FlashInferLinears = "0.6.15" }},
+	{"", "v0.5.17", func(r *Release) { r.SlowMaskedVerify, r.AddsSharedApart = true, true }},
+	{"v0.5.18", "v0.5.20", func(r *Release) { r.AddsSharedAtAnySize = true }},
 	{"", "v0.5.18", func(r *Release) {
 		r.SplitDecodeConv, r.NoHopperFlashInferPrefill, r.OneCTAPrefillTopK = true, true, true
 	}},
 	{"", "v0.5.21", func(r *Release) { r.SecondTokenizerPass, r.SerialPromptTokenizer = true, true }},
-	{"", "v0.5.22", func(r *Release) { r.WholePromptTokenizer = true }},
+	{"", "v0.5.22", func(r *Release) { r.WholePromptTokenizer, r.MLAPrefillGraph = true, 2048 }},
 }
 
 // pin is the pinned release.
 func pin() Release {
 	return Release{
-		LengthsOnGPU: []string{"triton", "trtllm_mla", "trtllm_mha", "dsa", "cutedsl_mla", "flashmla", "fa3", "fa4", "hpc_ops", "dsv4"},
+		MLAPrefillGraph: 8192,
+		LengthsOnGPU:    []string{"triton", "trtllm_mla", "trtllm_mha", "dsa", "cutedsl_mla", "flashmla", "fa3", "fa4", "hpc_ops", "dsv4"},
 	}
 }
 

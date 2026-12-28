@@ -37,7 +37,7 @@ var minimaxRoleOps = map[string][]string{
 func TestLayeredMiniMaxRolesMatchTheRound3Ops(t *testing.T) {
 	round3Cublas(t)
 	roleParity(t, r3.LoadFile(t, "r3_minimax_m25_fixture.json.gz"), minimaxScenarioDoc, minimaxRoleOps,
-		map[string]float64{plan.RoleExperts + " G": 0.07, plan.RoleGateFP32 + " G": 0.10})
+		map[string]float64{plan.RoleExperts + " G": 0.07, plan.RoleKVWrite + " H": eagerAttentionBar, plan.RoleGateFP32 + " G": 0.10})
 }
 
 const minimaxScenarioDoc = `kind: Scenario
@@ -61,7 +61,8 @@ pools:
 // GIVEN round 3's frozen step prices of MiniMax-M2.5 at TP 4 (31 batches: decode, prefill, mixed)
 // WHEN the engine builds the layered core for the same deployment, without the eager steps' custom-op
 // Python round 3 never priced (TestMiniMaxEagerStepPaysTheCustomOpsPython), and prices each batch
-// THEN every step is within 3% of round 3's: the roles above compose to the recipe's step.
+// THEN a step outside a full graph is within 4.5% of round 3's and a full-graph decode within 12%: the roles above compose to the
+// recipe's step, the gap being the Triton experts and the all-reduce, both counted from their code since.
 func TestLayeredMiniMaxStepMatchesTheRound3Recipe(t *testing.T) {
 	t.Setenv("BLIS_CATALOG", layeredtest.UniformCatalog(t))
 	t.Setenv("BLIS_REGISTRY", layeredtest.Round3Registry(t)) // a θ without the optional host terms
@@ -83,7 +84,7 @@ func TestLayeredMiniMaxStepMatchesTheRound3Recipe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worst := 0.0
+	worst := map[bool]float64{}
 	for _, st := range fx.Configs[0].Steps {
 		if oneTokenPrefillBatch(st.Batch) {
 			continue // round 3 ran these piecewise; vLLM's dispatcher (and the core) a full graph
@@ -98,11 +99,11 @@ func TestLayeredMiniMaxStepMatchesTheRound3Recipe(t *testing.T) {
 		}
 		got := core.StepTime(kernel.Batch{Reqs: reqs}).Overlap.Seconds()
 		e := got/st.T - 1
-		worst = math.Max(worst, math.Abs(e))
+		worst[st.Mode == "FULL"] = math.Max(worst[st.Mode == "FULL"], math.Abs(e))
 		t.Logf("%s B %d: got %.1f us want %.1f us (%+.2f%%)", st.Mode, len(st.Batch), got*1e6, st.T*1e6, 100*e)
 	}
-	if worst > 0.03 {
-		t.Errorf("worst step error %.2f%%", 100*worst)
+	if worst[true] > 0.12 || worst[false] > 0.045 {
+		t.Errorf("worst step error %.2f%% in a full graph, %.2f%% outside", 100*worst[true], 100*worst[false])
 	}
 }
 

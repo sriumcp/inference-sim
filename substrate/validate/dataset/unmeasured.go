@@ -88,16 +88,17 @@ func checkExpertUse(c *Catalog) []Problem {
 		if g == nil {
 			continue
 		}
-		want := 0.0
+		var want, growth float64
 		if id.ExpertUse != nil {
-			want = id.ExpertUse.RoutingSpread
+			want, growth = id.ExpertUse.RoutingSpread, id.ExpertUse.RoutingGrowth
 			if !routesExperts(g) {
 				out = append(out, Problem{"models/" + name + "/model.yaml", "states expert_use, but its graph routes no experts"})
 			}
 		}
 		g.EachNode(func(at string, n model.Node) {
-			if routed(n) && n.RoutingSpread != want {
-				out = append(out, Problem{"models/" + name + "/graph.yaml", fmt.Sprintf("%s: routing_spread is %v, but expert_use in model.yaml gives %v; derive the graph again", at, n.RoutingSpread, want)})
+			if routed(n) && (n.RoutingSpread != want || n.RoutingGrowth != growth) {
+				out = append(out, Problem{"models/" + name + "/graph.yaml", fmt.Sprintf("%s: routing_spread is %v and routing_growth %v, but expert_use in model.yaml gives %v and %v; derive the graph again",
+					at, n.RoutingSpread, n.RoutingGrowth, want, growth)})
 			}
 		})
 	}

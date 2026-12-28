@@ -17,7 +17,10 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/exceptions"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/theta"
 )
 
 // KernelCublas is a cuBLAS(Lt) bf16 GEMM configuration of the generic candidate space (range
@@ -41,6 +44,9 @@ func ClusterAlgo(c int64) uint8 {
 // AlgoPersistentGrid is the Algo bit of a persistent kernel whose grid is at most the SMs (one
 // CTA each): its CTAs loop over the tiles (nvjet when the tiles exceed the SMs).
 const AlgoPersistentGrid uint8 = 1 << 4
+
+// AlgoTiled is the Algo bit of a candidate on compute capability 10, which runs as the other dense products there do (tiled).
+const AlgoTiled uint8 = 1 << 5
 
 // cluster is the cluster's CTAs along N that Algo states.
 func cluster(algo uint8) int64 { return int64(1) << ((algo >> 1) & 7) }
@@ -112,6 +118,16 @@ func Cublas(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	w.L2 = float64(l2)
 	w.Graph = motifs.Graph(&s)
 	motifs.Pipelined(&w, int64(inst.Stages), (bm+bn/mcB)*bk*bf16Bytes) // the multicast pair splits B
+	if inst.Algo&AlgoTiled != 0 {
+		if env == nil || env.SMs <= 0 {
+			return dst, fmt.Errorf("layer 3 (cost): cuBLAS GEMM on compute capability 10 needs the chip's SMs")
+		}
+		t := tiledOf(inst, m, n)
+		w = t.work(m, n, motifs.Cdiv(k, sp), env, &s)
+		w.HBM = float64(u)
+		w.OwnStart, w.Dep, w.UGdep = true, 0, 0
+		w.Outside = exceptions.HGEMM.Beyond(m, n, k)
+	}
 	dst = append(dst, w)
 	if sp > 1 {
 		g := motifs.Cdiv(m*n, reduceElems)
@@ -148,6 +164,24 @@ func CublasRange(inst facts.Instance, s motif.Shape, hi int64, env *motif.Env, l
 		his[1].CC = float64(reduceElems * sp)
 	}
 	return los, his, nil
+}
+
+// tiledOf is an AlgoTiled candidate's product at m rows of tokens and n of weights.
+func tiledOf(inst facts.Instance, m, n int64) tiled {
+	bm, bn := int64(inst.Tile[0]), int64(inst.Tile[1])
+	return tiled{tiles: motifs.Cdiv(m, bm) * motifs.Cdiv(n, bn) * int64(max(inst.Split, 1)), rows: bn, cols: bm, in: [2]int64{n, m},
+		flops: trtform.ProductFlops, num: bf16Bytes, den: 1, static: inst.Algo&1 == 0, paired: true, step: motifs.Ratio(tiledDepth, BK) * exceptions.HGEMM.Clocks}
+}
+
+// CublasFloor is a time KernelCublas's launches at every M from s.M on surely take, for little work: an AlgoTiled
+// candidate's own clocks. 0 is none known (dispatch.Floor).
+func CublasFloor(inst facts.Instance, s *motif.Shape, env *motif.Env) float64 {
+	if inst.Algo&AlgoTiled == 0 || env.SMs <= 0 || env.Chip.SMClockMHz <= 0 {
+		return 0
+	}
+	t := tiledOf(inst, max(s.M, 1), s.N)
+	c := t.clocks(motifs.Cdiv(s.K, int64(max(inst.Split, 1))), int64(env.SMs))
+	return (c.body + c.tail) / theta.FromMega(env.Chip.SMClockMHz)
 }
 
 func ratio(a, b int64) float64 { return float64(a) / float64(b) }

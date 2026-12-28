@@ -10,6 +10,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/layeredtest"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/exceptions"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gate"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/waves"
@@ -48,6 +49,9 @@ func TestTheFP32GateIsFlatThenLinearAndTF32IsFasterForManyTokens(t *testing.T) {
 			return s
 		}
 		for _, sh := range [][2]int64{{256, 3072}, {128, 6144}, {128, 2048}, {256, 7168}} {
+			if chip == "b200" && exceptions.SGEMMPieces.Covers(64, sh[0], sh[1]) {
+				continue // there cuBLAS cuts 17 to 128 tokens into small tiles, which cost more than 256 tokens do
+			}
 			at, last := map[int64]float64{}, 0.0
 			for m := int64(1); m <= 16384; m *= 2 {
 				p := price(facts.Instance{Kernel: gate.KernelLinear}, m, sh[0], sh[1])

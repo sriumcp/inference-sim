@@ -8,10 +8,11 @@
 //	(b) only Layer 4 (layered/dispatch/** and engines/*/kernels/**) constructs a KernelChoice,
 //	    scanned over every Go file of the repository.
 //	(c) P1, over the layered core's pricing-path packages (facts, motif, dispatch, op, compose,
-//	    the core itself, theta, and engines/*/kernels), by go/types: no float constant but 0
-//	    and 1 (W2 finding 20), no time constant and no duration conversion, outside one
-//	    allowlisted units file (theta/units.go, Layer 1's declared unit conversions and its one
-//	    seconds-to-Duration conversion); and no plan field the packages read holds a time.
+//	    the core itself, theta, and engines/*/kernels), by go/types: no float constant but 0,
+//	    1 and a data size (dataSize), no time constant and no duration conversion, outside the
+//	    units file (theta/units.go, Layer 1's declared unit conversions and its one
+//	    seconds-to-Duration conversion) and the files that hold the counts, the shared speeds and
+//	    the exceptions (numberFiles); and no plan field the packages read holds a time.
 //	    time.Duration may appear as a type (the Kernel contract's signatures), never as a
 //	    conversion or a constant. The memo framework and the test stand-ins hold no price.
 //
@@ -34,6 +35,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -215,17 +217,25 @@ const unitsFile = "substrate/kernel/layered/theta/units.go"
 // guards and per-clock rates of the form θ was fitted under, none a time.
 const formFile = "substrate/kernel/layered/motif/waves/form.go"
 
-// trtformFile is the fitted form of the kernels FlashInfer ships as binaries without source
-// (motif/trtform/form.go): counts of clocks, round trips and bytes, none a time.
-const trtformFile = "substrate/kernel/layered/motif/trtform/form.go"
-
-// marlinFormFile is the fitted form of Marlin's grouped GEMM on compute capability 9
-// (motif/moe/marlin_form.go): a rate share and a byte multiple, neither a time.
-const marlinFormFile = "substrate/kernel/layered/motif/moe/marlin_form.go"
+// numberFiles are the other files on the pricing path that may hold a numeric constant, each for one kind of number: the GPU's
+// shared speeds in SM clocks, the counts read from kernels' code, and what was measured for one kernel because its code may not
+// be read (motif/exceptions, whose entries TestAnExceptionSaysWhy holds to their terms). A number belongs to a kind or is not
+// on the path: a kernel that misses its timings is recounted, not given a number.
+var numberFiles = []string{
+	"substrate/kernel/layered/motif/trtform/speeds.go",
+	"substrate/kernel/layered/motif/trtform/counted.go",
+	"substrate/kernel/layered/motif/csa/counted.go",
+	"substrate/kernel/layered/motif/moe/counted.go",
+	"substrate/kernel/layered/motif/exceptions/exceptions.go",
+	"substrate/kernel/layered/motif/trtform/form.go",           // open work: two kernels still fitted
+	"substrate/kernel/layered/dispatch/ficutedsl/ficutedsl.go", // the library's own scores, which choose a tile and price nothing
+	"substrate/kernel/layered/dispatch/slack.go",               // the rounding a comparison of bounds allows, mathematics
+	"substrate/kernel/layered/motif/motifs/spread.go",          // the expected maximum of a sample, mathematics
+}
 
 func allowlisted(name string) bool {
-	return strings.HasSuffix(name, unitsFile) || strings.HasSuffix(name, formFile) || strings.HasSuffix(name, trtformFile) ||
-		strings.HasSuffix(name, marlinFormFile)
+	return strings.HasSuffix(name, unitsFile) || strings.HasSuffix(name, formFile) ||
+		slices.ContainsFunc(numberFiles, func(f string) bool { return strings.HasSuffix(name, f) })
 }
 
 // checkP1 is rule (c) over one package's files and their type information. Syntactically: no use
@@ -300,7 +310,7 @@ func checkP1(files []*ast.File, fset *token.FileSet, info *types.Info, root stri
 			t = p.Elem()
 		}
 		n, ok := t.(*types.Named)
-		return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == corePath+"/motif" && n.Obj().Name() == "Work"
+		return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == corePath+"/motif" && (n.Obj().Name() == "Work" || n.Obj().Name() == "RemoteTrips")
 	}
 	for _, file := range files {
 		ast.Inspect(file, func(n ast.Node) bool {
@@ -338,7 +348,7 @@ func checkP1(files []*ast.File, fset *token.FileSet, info *types.Info, root stri
 			continue
 		}
 		if v := constant.ToFloat(tv.Value); v.Kind() == constant.Float || v.Kind() == constant.Int {
-			if f, _ := constant.Float64Val(v); f == 0 || f == 1 {
+			if f, _ := constant.Float64Val(v); f == 0 || f == 1 || dataSize(f) {
 				continue
 			}
 		}
@@ -356,6 +366,12 @@ func checkP1(files []*ast.File, fset *token.FileSet, info *types.Info, root stri
 	}
 	sort.Strings(bad)
 	return bad
+}
+
+// dataSize says whether f is a power of two from 16 to 65,536: a tile, a buffer or a grain, which a fitted number is not.
+func dataSize(f float64) bool {
+	n := int64(f)
+	return float64(n) == f && 16 <= n && n <= 1<<16 && n&(n-1) == 0
 }
 
 func isFloat(t types.Type) bool {
@@ -527,6 +543,7 @@ func TestTheRulesFindViolations(t *testing.T) {
 		`package op; import "time"; func f(x time.Duration) time.Duration { return x }`,
 		`package op; func f(x float64) float64 { return max(x, 1) + 0 }`,
 		`package op; func f(n int64) float64 { return float64(2 * n) }`,
+		`package op; func f(x float64) float64 { return x * 128 }`,
 	} {
 		f, fset, info := typed(t, src)
 		if b := checkP1(f, fset, info, "/"); len(b) != 0 {

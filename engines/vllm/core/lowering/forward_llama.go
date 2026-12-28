@@ -1,5 +1,5 @@
 // Original to blis-vllm. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2,
-// Layer 6). The Llama decoder layer (LlamaForCausalLM) with ModelOpt FP8 or NVFP4 weights and an fp8 KV
+// Layer 6). The Llama decoder layer (LlamaForCausalLM) with ModelOpt FP8 or NVFP4 weights and an fp8 or bf16 KV
 // cache, read at vLLM v0.10.2, the release that serves it in the public runs:
 //
 //   - linears: ModelOpt FP8 states one weight scale and one static activation scale per layer
@@ -37,16 +37,16 @@ const siluGateOps, siluGateSFU = 4, 1
 // llamaForward is why a Llama pool has no layered forward yet, or nil.
 func llamaForward(p *plan.PoolPlan, g *model.Graph) error {
 	for i := range g.LayerKinds {
-		if qkv := nodeOf(&g.LayerKinds[i], model.Op("GEMM"), "qkv_proj"); p.Cache.ElementBytes != 1 || qkv == nil || qkv.WeightDType != model.DTypeFP8 && qkv.WeightDType != model.DTypeNVFP4 {
-			return fmt.Errorf("layer 6 (engine lowering): the layered forward of Llama is lowered for ModelOpt FP8 and NVFP4 weights and an fp8 KV cache")
+		if qkv := nodeOf(&g.LayerKinds[i], model.Op("GEMM"), "qkv_proj"); p.Cache.ElementBytes != 1 && p.Cache.ElementBytes != bf16Bytes || qkv == nil || qkv.WeightDType != model.DTypeFP8 && qkv.WeightDType != model.DTypeNVFP4 {
+			return fmt.Errorf("layer 6 (engine lowering): the layered forward of Llama is lowered for ModelOpt FP8 and NVFP4 weights and an fp8 or bf16 KV cache")
 		}
 	}
 	return nil
 }
 
 // llamaLayer lowers one decoder layer. graphs is the pool's graph policy: a piecewise graph runs the attention
-// op, and with it the query's quantization, outside the captured pieces.
-func llamaLayer(graphs plan.GraphPolicy) layerFunc {
+// op, and with it the query's quantization, outside the captured pieces. A bf16 cache (cacheBytes 2) takes the query as it is.
+func llamaLayer(graphs plan.GraphPolicy, cacheBytes float64) layerFunc {
 	return func(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		att := nodeOf(kind, model.Op("Attention"), "")
 		qkv, o, gu, dn := nodeOf(kind, model.Op("GEMM"), "qkv_proj"), nodeOf(kind, model.Op("GEMM"), "o_proj"),
@@ -86,9 +86,7 @@ func llamaLayer(graphs plan.GraphPolicy) layerFunc {
 		// norm is the residual add and the RMS norm, with the fp8 quantization that reads it.
 		norm := func() {
 			switch {
-			case fused && i > 0 && fp8: // the all-reduce normalized already (reduce)
-				entry(i, plan.RoleActQuant, rowInductor, plan.PrimitiveShape{K: H}, false, false)
-			case fused && i > 0:
+			case fused && i > 0: // the all-reduce normalized already, and quantized to fp8 (reduce)
 			case fp8:
 				entry(i, plan.RoleNormQuant, rowInductor, plan.PrimitiveShape{N: H}, false, false)
 			default:
@@ -98,6 +96,9 @@ func llamaLayer(graphs plan.GraphPolicy) layerFunc {
 		reduce := func() {
 			switch {
 			case fused:
+				if f.build.ClonesReduced {
+					entry(i, plan.RoleTokenStream, rowInductor, cloneShape(H), false, false)
+				}
 				entry(i, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: H}, true, false)
 			case tp > 1:
 				entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)
@@ -106,19 +107,20 @@ func llamaLayer(graphs plan.GraphPolicy) layerFunc {
 		norm()
 		linear((hq+2*hk)*d, H)
 		entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
-		entry(i, plan.RoleActQuant, rowInductor, plan.PrimitiveShape{K: hq * d}, false, graphs.Decode == plan.LaunchPiecewise)
-		entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: fp8CacheFormat}, false, false)
-		entry(i, plan.RoleAttention, attention, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Dtype: plan.DtypeFP8}, false, false)
-		if fp8 {
+		format, dtype := fp8CacheFormat, plan.DtypeFP8
+		if cacheBytes == bf16Bytes {
+			format, dtype = bf16Format, plan.DtypeBF16
+		} else {
+			entry(i, plan.RoleActQuant, rowInductor, plan.PrimitiveShape{K: hq * d}, false, graphs.Decode == plan.LaunchPiecewise)
+		}
+		entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: format}, false, false)
+		entry(i, plan.RoleAttention, attention, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Dtype: dtype}, false, false)
+		if fp8 && !f.build.AttentionQuantizes {
 			entry(i, plan.RoleActQuant, rowInductor, plan.PrimitiveShape{K: hq * d}, false, false)
 		}
 		linear(H, hq*d)
 		reduce()
-		if fused {
-			if fp8 {
-				entry(i, plan.RoleActQuant, rowInductor, plan.PrimitiveShape{K: H}, false, false)
-			}
-		} else {
+		if !fused {
 			norm()
 		}
 		linear(2*inter, H)

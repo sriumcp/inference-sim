@@ -105,3 +105,57 @@ func TestPriceBoundsHoldAtEveryMOfARange(t *testing.T) {
 		t.Errorf("%d refused, %d given, %d tight bounds: a law is vacuous", refused, given, tight)
 	}
 }
+
+// GIVEN cuBLAS's recorded tiles on compute capability 10 at real weight shapes WHEN the candidates of an octave of M are listed
+// and each one's floor is taken at the octave's start THEN at any M of the octave no candidate is cheaper than its floor, and the
+// cheapest of the list is the cheapest of every tile. This is what lets an argmin leave a tile out without changing a choice.
+func TestTheTilesOfAnOctaveHoldItsWinner(t *testing.T) {
+	th, err := theta.Resolve(layeredtest.Theta(t), theta.Target{Chip: layeredtest.Chip(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rand.New(rand.NewPCG(5, 5))
+	chip := *layeredtest.Chip(t)
+	chip.SMClockMHz = 1980
+	e := env{th: th.Read(), me: motif.Env{Chip: &chip, SMs: 132}}
+	all, listed, floors := 0, 0, 0
+	for _, nk := range [][2]int64{{8192, 40_960}, {7168, 16_384}, {2048, 8192}, {256, 4096}, {64, 512}} {
+		for range 40 {
+			m := 1 + int64(math.Exp(r.Float64()*math.Log(9000)))
+			o := dispatch.RangeOf(m).Octave()
+			if m < o.Lo || m > o.Hi {
+				t.Fatalf("M %d is outside its octave [%d, %d]", m, o.Lo, o.Hi)
+			}
+			at := func(m int64) motif.Shape {
+				return motif.Shape{M: m, N: nk[0], K: nk[1], In: plan.DtypeBF16, Out: plan.DtypeBF16}
+			}
+			lo := at(o.Lo)
+			e.s = at(m)
+			every, some := cublas.Tiled(&lo, math.MaxInt64, nil), cublas.Tiled(&lo, o.Hi, nil)
+			all, listed = all+len(every), listed+len(some)
+			for _, inst := range some {
+				p, err := e.Price(inst)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f := gemm.CublasFloor(inst, &lo, &e.me)
+				if f > p.Device*(1+1e-9) {
+					t.Fatalf("%+v at M %d takes %g, under its floor %g from M %d", inst, m, p.Device, f, o.Lo)
+				}
+				if f > 0 {
+					floors++
+				}
+			}
+			want, err := dispatch.Argmin(every, &e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := dispatch.Argmin(some, &e); err != nil || got != want {
+				t.Errorf("M %d N %d K %d: chose %+v, %+v among every tile (%v)", m, nk[0], nk[1], got.Instance(), want.Instance(), err)
+			}
+		}
+	}
+	if listed == all || floors == 0 {
+		t.Errorf("%d of %d candidates listed, %d floors: a law is vacuous", listed, all, floors)
+	}
+}

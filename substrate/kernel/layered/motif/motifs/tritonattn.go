@@ -40,7 +40,7 @@ const (
 // tritonPhase is a loop of a program: its compiled code, the steps a program runs on average and at most, and the dependent
 // round trips a step waits for.
 type tritonPhase struct {
-	code        facts.BlockSparseKernel
+	code        facts.TritonProgram
 	steps, most float64
 	trips       int64
 }

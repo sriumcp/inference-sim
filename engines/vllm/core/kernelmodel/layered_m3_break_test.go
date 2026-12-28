@@ -32,7 +32,7 @@ pools:
 
 // GIVEN MiniMax-M3 on two GPUs and two tensor-parallel sizes, at the pin's layer and v0.24.0's, whose kernels differ on H100 and H200
 // WHEN steps of prefills, of decodes and of both are priced, by the plan and by the plan without its prefill path's host
-// term (bare), and without any term, where every step pays the decode path (decodes)
+// term (bare), and by one where every step runs the decode path and none the prefill path (decodes)
 // THEN a decode step costs the same under all three; a step with a prefill costs more than bare, by the same host work a
 // layer whatever its tokens, prompts, decodes, tensor-parallel size or graphs; and a prefill alone pays less beyond
 // "decodes" than a prefill beside decodes, since it does not run the decode path, and less than "decodes" itself where the
@@ -56,7 +56,7 @@ func TestMiniMaxM3PrefillPaysItsOwnAttentionPython(t *testing.T) {
 			t.Run(fmt.Sprintf("%s tp%d%s", c.chip, c.tp, build), func(t *testing.T) {
 				p := openEP(t, fmt.Sprintf(m3BreakDoc, c.chip, c.tp, "PIECEWISE", build))
 				full := p.Lowered().Plan
-				price := func(keep func(plan.HostTerm) bool) func(kernel.Batch) time.Duration {
+				price := func(term func(plan.HostTerm) (plan.HostTerm, bool)) func(kernel.Batch) time.Duration {
 					q := full
 					q.Forward = append([]plan.LoweredLayer(nil), full.Forward...)
 					for i := range q.Forward {
@@ -66,7 +66,7 @@ func TestMiniMaxM3PrefillPaysItsOwnAttentionPython(t *testing.T) {
 						}
 						var terms []plan.HostTerm
 						for _, h := range l.EagerHostTerms() {
-							if keep(h) {
+							if h, ok := term(h); ok {
 								terms = append(terms, h)
 							}
 						}
@@ -78,9 +78,12 @@ func TestMiniMaxM3PrefillPaysItsOwnAttentionPython(t *testing.T) {
 					}
 					return func(b kernel.Batch) time.Duration { return core.StepTime(b).NoOverlap }
 				}
-				all := price(func(plan.HostTerm) bool { return true })
-				bare := price(func(h plan.HostTerm) bool { return !h.Prefill })
-				decodes := price(func(plan.HostTerm) bool { return false })
+				all := price(func(h plan.HostTerm) (plan.HostTerm, bool) { return h, true })
+				bare := price(func(h plan.HostTerm) (plan.HostTerm, bool) { return h, !h.Prefill })
+				decodes := price(func(h plan.HostTerm) (plan.HostTerm, bool) {
+					h.Decode = false // every step runs the decode path
+					return h, !h.Prefill
+				})
 
 				for _, n := range []int{1, 16, 64} {
 					b := m3Step(n)

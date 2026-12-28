@@ -165,7 +165,7 @@ func TestSGLangCIMiniMaxPadsItsSums(t *testing.T) {
 	for _, chip := range []string{"h200", "b200"} {
 		price := dsv4Price(t, splitExperts(ciDoc("minimax-m2.5", chip, 8, 1, "")), 1)
 		for _, n := range []int{1, 7, 101, 1001} {
-			if odd, even := price(chunkBatch(n, 0)), price(chunkBatch(n+1, 0)); odd > even {
+			if odd, even := price(chunkBatch(n, 0)), price(chunkBatch(n+1, 0)); odd > even+1e-6 {
 				t.Errorf("%s: a prompt of %d tokens takes %v, of %d %v", chip, n, odd, n+1, even)
 			}
 		}

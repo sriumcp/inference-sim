@@ -309,6 +309,6 @@ func init() {
 	motifs.Register(KernelContext, Context)
 	motifs.Register(KernelElementwise, Elementwise)
 	motifs.Register(KernelTRTDecode, TRTDecode)
-	motifs.Register(KernelTRTPrefill, latentPrefill(&trtform.LatentPrefill))
+	motifs.Register(KernelTRTPrefill, TRTPrefill)
 	motifs.Register(KernelFA4Prefill, latentPrefill(&trtform.LatentPrefillFA4))
 }

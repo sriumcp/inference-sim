@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,7 +85,7 @@ func TestQwen38SettingsMoveTheStepsTheyRunIn(t *testing.T) {
 	} {
 		was, is := us38(t, c.file, c.base, c.batch), us38(t, c.file, c.base+c.setting, c.batch)
 		got := 0
-		if !near(was, is) {
+		if math.Abs(was-is) > 1e-5*was {
 			if got = 1; is < was {
 				got = -1
 			}

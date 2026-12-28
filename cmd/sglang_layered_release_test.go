@@ -3,7 +3,6 @@
 package cmd
 
 import (
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,21 +41,21 @@ func extraDecode(t *testing.T, file, build, than string, replace ...string) func
 	}
 }
 
-// GIVEN Qwen3.5 on a Blackwell GPU under the releases that bundle the older DeepGEMM, and under the first that does not
-// WHEN decode steps are priced THEN in 8 bits the older release is dearer for a few tokens, whose tiles it pads to 128 rows, by more
-// than in 4 bits, where DeepGEMM does not run and v0.5.11, whose launches cost v0.5.12's, stays within a tenth of that; the
-// release after costs the same.
-func TestAnOlderDeepGEMMPadsAShortStep(t *testing.T) {
+// GIVEN Qwen3.5 on a Blackwell GPU, in 8 bits and in 4
+// WHEN decode steps of a few tokens are priced under the releases whose DeepGEMM products wait for the quantizer before them, up
+// to v0.5.12, and under the first that launches them as its dependents
+// THEN no release is dearer than an older one, and that change saves more in 8 bits than in 4, where DeepGEMM does not run.
+func TestADependentDeepGEMMSavesIn8Bits(t *testing.T) {
 	const file = "qwen3.5-nvfp4-b200-tp2-sglang.yaml"
 	fp8 := []string{"-nvfp4", "-fp8", "quantization: modelopt_fp4, ", "", "tp: 2", "tp: 4", "moe_runner_backend: flashinfer_trtllm", "moe_runner_backend: auto"}
-	for _, build := range []string{"v0.5.10", "v0.5.11"} {
-		padded, other := extraDecode(t, file, build, "v0.5.12", fp8...)(4), extraDecode(t, file, build, "v0.5.12")(4)
-		if padded <= max(other, 0) || build == "v0.5.11" && math.Abs(other) > 0.1*padded {
-			t.Errorf("%s at 4 tokens: %v ms beyond v0.5.12 in 8 bits, %v in 4 bits", build, padded, other)
+	for _, c := range [][2]string{{"v0.5.10", "v0.5.11"}, {"v0.5.11", "v0.5.12"}, {"v0.5.12", "v0.5.13"}} {
+		eight, four := extraDecode(t, file, c[0], c[1], fp8...)(4), extraDecode(t, file, c[0], c[1])(4)
+		if eight < 0 || four < 0 {
+			t.Errorf("%s at 4 tokens: %v ms beyond %s in 8 bits, %v in 4 bits", c[0], eight, c[1], four)
 		}
-	}
-	if x := extraDecode(t, file, "v0.5.12", "v0.5.13", fp8...)(4); x != 0 {
-		t.Errorf("v0.5.12 in 8 bits: %v ms beyond v0.5.13", x)
+		if c[1] == "v0.5.13" && eight <= four {
+			t.Errorf("dependent launches save %v ms in 8 bits and %v in 4", eight, four)
+		}
 	}
 }
 

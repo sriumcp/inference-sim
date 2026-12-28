@@ -22,6 +22,8 @@ HostCPU: x86
 _comment_layered: "Micro-architecture facts read only by the layered core. TF32 is half the BF16 rate and FP32 75 TFLOPS (NVIDIA HGX platform page, 600 TFLOPS for 8 GPUs); L2 126 MB (NVIDIA Blackwell Tuning Guide). Registers, shared memory and its rate per SM are the Hopper values, assumed."
 TFlopsTF32: 1125
 TFlopsFP32: 75
+_comment_smclock: "SMClockMHz is the highest SM clock the driver reports. Source: NVIDIA k8s-test-infra, the nvidia-smi capture of an 8-GPU B200 node (https://github.com/NVIDIA/k8s-test-infra, pkg/gpu/mocknvml/configs/mock-nvml-config-b200.yaml)."
+SMClockMHz: 1965
 L2CacheMiB: 126
 SharedMemoryKiBPerSM: 228
 RegistersPerSM: 65536

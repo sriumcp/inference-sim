@@ -109,6 +109,12 @@ func wideDeepGEMM(k plan.KernelImpl) plan.KernelImpl {
 	return k
 }
 
+// serialDeepGEMM is DeepGEMM's row where its products launch without dependent launches (config.Release.SerialDeepGEMM).
+func serialDeepGEMM(k plan.KernelImpl) plan.KernelImpl {
+	k.Version = dispatch.SerialDeepGEMM
+	return k
+}
+
 // stateAllReduceBuild names a release's own custom all-reduce on every row that may run it: the all-reduce's and
 // FlashInfer's fusion, which leaves larger steps to it.
 func stateAllReduceBuild(p *plan.PoolPlan, build string) {
@@ -390,7 +396,7 @@ func kimiLayer(entry func(int, string, forwardRow, plan.PrimitiveShape, bool, bo
 			return fmt.Errorf("layer 6 (engine lowering): Kimi-K2.5 layer kind %q lacks its router or shared expert, or does not shard over %d ranks", kind.ID, tp)
 		}
 		entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
-		entry(i, plan.RoleExperts, rowJITMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: int4G32,
+		entry(i, plan.RoleExperts, rowJITMoE, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: int4G32,
 			Heads: shapeflag.RouterGrouped}, false, false)
 		entry(i, plan.RoleGatedMLP, rowCublas, plan.PrimitiveShape{N: sg.N / 2 / tp, K: H, M: dualMax, Format: bf16Format}, false, false)
 		return nil

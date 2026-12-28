@@ -23,6 +23,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/deepgemm"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/fiblockscale"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch/rules"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
@@ -40,7 +41,7 @@ var (
 func Rules() rules.Set {
 	return rules.Set{ByRow: map[rules.RowKey]rules.Rule{
 		RowFlashInfer: flashinfer,
-		RowDeepGEMM:   rules.DeepGEMM,
+		RowDeepGEMM:   deepGEMM,
 		RowGroupQuant: groupQuant,
 	}}
 }
@@ -77,6 +78,24 @@ func flashinfer(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error
 			Tile: [3]uint16{uint16(c.BlockM), uint16(c.BlockN), fiblockscale.BlockK}, Stages: uint8(c.Stages), Algo: uint8(c.Multicast)}), nil
 	}
 	return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s runs no problem of kind %d", q.Row, q.Desc.Kind)
+}
+
+// deepGEMM is DeepGEMM's configuration behind vLLM's quantizer, which on compute capability 10 writes the packed exponent-only
+// scales itself (utils/fp8_utils.py per_token_group_quant_fp8_packed_for_deepgemm), and launched as a dependent of it but in the
+// releases whose row states deepgemm.SerialVersion (utils/deep_gemm.py _apply_pdl, from v0.24.0).
+func deepGEMM(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+	c, err := rules.DeepGEMM(q, env)
+	if err != nil {
+		return c, err
+	}
+	i := c.Instance()
+	if q.Ctx.Capability == 10 {
+		i.Algo |= gemm.AlgoPacked
+	}
+	if q.Row.Version != deepgemm.SerialVersion {
+		i.Algo |= gemm.AlgoLinked
+	}
+	return dispatch.NewKernelChoice(i), nil
 }
 
 func groupQuant(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {

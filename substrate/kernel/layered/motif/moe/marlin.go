@@ -16,6 +16,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/trtform"
 )
 
 // Launch configuration of the routing and alignment kernels (the launch code cited above).
@@ -81,7 +82,7 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	if err != nil {
 		return dst, err
 	}
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, Fresh: s.Fresh, A: s.Alike, Balanced: BalancedRouting}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, Growth: s.SpreadGrowth, Fresh: s.Fresh, A: s.Alike, Balanced: BalancedRouting}
 	bm := motifs.Cdiv(bsm, 16) * 16 // thread_m_blocks x 16 rows
 	rows := bm
 	if MarlinBlock8Rows && bsm == 8 {
@@ -93,7 +94,8 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	sms := int64(env.SMs)
 	kt := motifs.Cdiv(s.K, tk)
 	w := motif.NewWork()
-	hopperRate := MarlinHopperRate && onHopper(env) && inst.Config&MarlinClassicStripes == 0
+	sync, published := syncRate(env)
+	hopperRate := MarlinHopperRate && published && inst.Config&MarlinClassicStripes == 0
 	if !MarlinStripes {
 		kp := min(float64(kt), max(1, math.Ceil(float64(sms*bps)/g.work)))
 		units := g.work * kp
@@ -128,8 +130,8 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	}
 	w.Occ = float64(bps)
 	if hopperRate {
-		w.TCBF16 *= marlinHopperTensor
-		w.SerialHBM = marlinHopperOutput * float64(g.pairs*g.n*bf16)
+		w.TCBF16, w.TCSync = 0, w.TCBF16/sync
+		w.SerialHBM = float64(g.pairs * g.n * bf16) // a finished tile is written while its slice runs no products (write_result)
 	}
 	w.HBM, w.L2 = g.hbm, max(g.l2, g.hbm)
 	w.MMAV2 = 1
@@ -137,13 +139,22 @@ func Marlin(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	return append(dst, w), nil
 }
 
-func onHopper(env *motif.Env) bool {
+// syncRate is the part of env's peak that mma.sync reaches: MMASync on Hopper, and on Blackwell the same operations an SM
+// and clock, a smaller part of a peak that doubled with tcgen05.mma alone.
+func syncRate(env *motif.Env) (float64, bool) {
 	if env.Chip == nil {
-		return false
+		return 0, false
 	}
-	major, ok := env.Chip.CapabilityMajor()
-	return ok && major == hopperCapability
+	switch major, ok := env.Chip.CapabilityMajor(); {
+	case ok && major == hopperCapability:
+		return trtform.MMASync, true
+	case ok && major == blackwellCapability:
+		return trtform.MMASyncBlackwell, true
+	}
+	return 0, false
 }
+
+const blackwellCapability = 10
 
 const hopperCapability = 9
 
@@ -248,7 +259,7 @@ var MarlinLockstep = marlinLockstepBuild != "0"
 // "-X github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe.marlinLockstepBuild=0").
 var marlinLockstepBuild string
 
-// MarlinHopperRate gives vLLM's Marlin its own rate on compute capability 9 (marlin_form.go). Off, it
+// MarlinHopperRate prices vLLM's Marlin on compute capability 9 at mma.sync's published speed (marlin_form.go). Off, it
 // takes the rate the other expert kernels share, which the checks against round 3's frozen prices need.
 var MarlinHopperRate = true
 

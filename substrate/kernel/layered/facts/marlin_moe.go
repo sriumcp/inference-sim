@@ -102,21 +102,3 @@ func MarlinSliceIssue(c MarlinConfig) (instructions, slices int64, err error) {
 	}
 	return n, marlinIssueSlices, nil
 }
-
-// ogsStepIssue is the instructions a warp issues per 128-deep k-step of triton_kernels v3.5.1's matmul_ogs on
-// Hopper-layout MXFP4 weights, by BLOCK_M, at BLOCK_N 256 and 8 warps (128 weights to a thread): Triton 3.5.0's
-// sm_90 code, substrate/registry/experiments/invariance/lowering/triton_ogs_kloop.py. Counts, no θ.
-var ogsStepIssue = map[int64]int64{16: 920, 32: 1001, 64: 1152, 128: 1455}
-
-// ogsStepWeights is the weights a thread decodes in that step (256 columns x 128 deep over 256 threads).
-const ogsStepWeights = 128
-
-// OGSIssuePerWeight is matmul_ogs' issued instructions per weight a thread decodes at BLOCK_M rows, as
-// instructions over weights.
-func OGSIssuePerWeight(blockM int64) (instructions, weights int64, err error) {
-	n, ok := ogsStepIssue[blockM]
-	if !ok {
-		return 0, 0, fmt.Errorf("layer 2 (compiled facts): no matmul_ogs k-loop count for BLOCK_M %d", blockM)
-	}
-	return n, ogsStepWeights, nil
-}

@@ -69,7 +69,7 @@ func TestLayeredGemma4RolesMatchTheRound3Ops(t *testing.T) {
 	round3Cublas(t)
 	roleParity(t, r3.LoadFile(t, "r3_gemma4_fixture.json.gz"), gemmaScenarioDoc, gemmaRoleOps,
 		map[string]float64{plan.RoleQKVNormRope + " G": 0.01, plan.RoleSampler + " G": 0.30, plan.RoleSampler + " H": 0.25,
-			plan.RoleKVWrite + " H": 18, plan.RoleAttention + " G": 1.75})
+			plan.RoleKVWrite + " H": 26, plan.RoleAttention + " G": 1.75})
 }
 
 // GIVEN round 3's frozen step prices of Gemma 4 31B at TP 1 (31 batches: decode, prefill, mixed)

@@ -63,7 +63,7 @@ func deepGEMM(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h
 	row := o.Row(l)
 	tl := busiestRankTokens(c, t, k, ep)
 	gemm := func(nn, kk int64, flags uint32) op.Problem {
-		return problem(row, dispatch.ProblemGroupedGEMM, motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), Busy: tl,
+		return problem(row, dispatch.ProblemGroupedGEMM, motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth), Busy: tl,
 			In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: g | flags | mm.BlockFlags(group) | mm.EPFlags(ep)})
 	}
 	const word = 4 // an index, or an fp32 scale

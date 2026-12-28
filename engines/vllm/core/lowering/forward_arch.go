@@ -50,6 +50,8 @@ type forwardBuilder struct {
 	kvBytes float64
 	// eagerAttention, when a layer sets it, replaces hostEagerAttention (the FA pair) in the plan's
 	// host actions: the backend's own count of an attention layer's split operations.
+	// scoresFilled is that a layer carries the step's fill of MiniMax-M3's index-score buffer.
+	scoresFilled   bool
 	eagerAttention *plan.HostCount
 }
 
@@ -57,6 +59,44 @@ type forwardBuilder struct {
 func (f *forwardBuilder) join() {
 	if l := f.last(); l != nil {
 		l.Join = true
+	}
+}
+
+// addShared adds the shared expert's output to the routed experts' once both streams are done (moe_runner.py shared_output +
+// fused_output): one kernel with the routed scale in a compiled model; a model that runs eagerly launches row for each of steps.
+func (f *forwardBuilder) addShared(layer, h int, row forwardRow, steps int) {
+	f.addBase(row)
+	for s := steps; s > 0; s-- {
+		read := h * bf16Bytes
+		if s == 1 {
+			read *= 2
+		}
+		f.entry(layer, plan.RoleTokenStream, row, plan.PrimitiveShape{N: h, K: read, M: h * bf16Bytes, Heads: 1}, false, false)
+		if s == steps {
+			f.join()
+		}
+	}
+}
+
+// The gate of DeepSeek's width runs a kernel written for it up to smallRouterTokens tokens (gate_linear.py GateLinear.forward,
+// csrc/moe/dsv3_router_gemm_float_out.cu).
+const smallRouterTokens, smallRouterWidth = 16, 7168
+
+// router is the gate over experts experts of hidden size h, which joins the auxiliary stream where joins, and, where casts, the cast of its bf16 scores to fp32, which the
+// small kernel's callers launch as well.
+func (f *forwardBuilder) router(layer, experts, h int, joins, casts bool) {
+	var above plan.StepWhen
+	if !f.build.NoSmallRouter && h == smallRouterWidth && (experts == 256 || experts == 384) {
+		f.addBase(rowFP32Router)
+		f.entry(layer, plan.RoleGateFP32, rowFP32Router, plan.PrimitiveShape{M: smallRouterTokens, N: experts, K: h, Format: bf16Format}, false, false)
+		f.last().When.MaxTokens, f.last().Join = smallRouterTokens, joins
+		above.MinTokens = smallRouterTokens + 1
+	}
+	f.entry(layer, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: experts, K: h, Format: bf16Format}, false, false)
+	f.last().When, f.last().Join = above, joins
+	if casts {
+		f.addBase(rowAten)
+		f.entry(layer, plan.RoleTokenStream, rowAten, plan.PrimitiveShape{N: experts, K: experts * bf16Bytes, M: experts * fp32Bytes, Heads: 1}, false, false)
 	}
 }
 
@@ -105,7 +145,7 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	tp, H, entry := f.tp, f.H, f.entry
 	hq, hk, d := att.NumQHeads/tp, max(att.NumKVHeads/tp, 1), att.HeadDim
-	moe := rowOAIMoE
+	moe, activations := rowOAIMoE, 0
 	switch f.mxfp4 {
 	case mxfp4Marlin:
 		moe = rowMarlinMoE
@@ -122,17 +162,26 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			// FLASHINFER_TRTLLM_MXFP4_BF16 leads gpt-oss's list and takes compute capability 10
 			// (oracle/mxfp4.py _get_priority_backends_for_gpt_oss, trtllm_mxfp4_moe.py _supports_current_device).
 			moe = rowTRTLLMMoE
+			if f.eng.MXFP8MoEActivation {
+				// FLASHINFER_TRTLLM_MXFP4_MXFP8 quantizes the activations before the fused call (oracle/mxfp4.py:361-364).
+				activations = shapeflag.ActFP8Group
+			}
 		}
 	default:
 		return fmt.Errorf("layer 6 (engine lowering): gpt-oss's experts run on moe_backend %q at the pin; the layered forward lowers "+
 			"the OAI Triton, Marlin and Humming kernels only (state moe_backend: marlin, triton or humming)", f.mxfp4)
 	}
 	library := 0
-	if moe == rowOAIMoE {
-		library = oaiLibrary(f.build)
-	}
-	if moe == rowTRTLLMMoE && f.build.UntunedStepRate {
-		library = shapeflag.TRTStepRate
+	switch {
+	case moe == rowOAIMoE:
+		if f.build.TritonKernels36 {
+			library |= shapeflag.OAIKernels36
+		}
+		if f.build.RoutesTwice {
+			library |= shapeflag.OAIRebuild
+		}
+	case moe == rowTRTLLMMoE && f.build.UntunedExperts:
+		library = shapeflag.Untuned
 	}
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
@@ -141,37 +190,55 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H, K: hq * d, Format: bf16Format}, false, false)
 	f.allReduceNorm(i, H)
 	entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
-	entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format, Heads: library}, false, false)
+	padded := H
+	if moe == rowMarlinMoE || moe == rowTRTLLMMoE && (activations != shapeflag.ActFP8Group || f.build.PadsExperts) {
+		padded = (H + mxfp4HiddenAlign - 1) / mxfp4HiddenAlign * mxfp4HiddenAlign
+	}
+	if padded > H { // moe_runner.py _maybe_pad_hidden_states: F.pad, one Inductor kernel
+		entry(i, plan.RoleTokenStream, rowInductor, plan.PrimitiveShape{N: padded, K: H * bf16Bytes, M: padded * bf16Bytes, Heads: 1}, false, false)
+	}
+	entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: mxfp4Format, Heads: library, HeadDim: activations}, false, false)
+	if padded > H && tp > 1 && (moe == rowMarlinMoE || f.build.PadsExperts) {
+		f.allReduceThenNorm(i, padded, H)
+		return nil
+	}
 	f.allReduceNorm(i, H)
 	return nil
 }
+
+// mxfp4HiddenAlign is what Marlin's and TRT-LLM's MXFP4 experts round the hidden size to (oracle/mxfp4.py
+// mxfp4_round_up_hidden_size_and_intermediate_size).
+const mxfp4HiddenAlign = 256
 
 // allReduceNorm is a residual all-reduce and the RMS norm after it: one FlashInfer call, or, in a release whose
 // optimization levels leave fuse_allreduce_rms off (engineconfig.Runs.AllReduceApart), vLLM's own all-reduce, then the norm.
 func (f *forwardBuilder) allReduceNorm(layer, h int) {
 	if f.build.AllReduceApart {
-		f.entry(layer, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: h}, true, false)
-		f.entry(layer, plan.RoleTokenStream, rowInductor, plan.PrimitiveShape{N: h, K: 2 * h * bf16Bytes, M: 2 * h * bf16Bytes, Heads: rmsNormOps}, false, false)
+		f.allReduceThenNorm(layer, h, h)
 		return
+	}
+	if f.build.ClonesReduced && f.tp > 1 {
+		f.entry(layer, plan.RoleTokenStream, rowInductor, cloneShape(h), false, false)
 	}
 	f.entry(layer, plan.RoleAllReduceNorm, rowARNorm, plan.PrimitiveShape{N: h}, true, false)
 }
 
+// cloneShape is a launch that copies one bf16 row of h a token.
+func cloneShape(h int) plan.PrimitiveShape {
+	return plan.PrimitiveShape{N: h, K: h * bf16Bytes, M: h * bf16Bytes}
+}
+
+// allReduceThenNorm is vLLM's own all-reduce of the reduced width, then the RMS norm of the first h.
+func (f *forwardBuilder) allReduceThenNorm(layer, reduced, h int) {
+	f.entry(layer, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: reduced}, true, false)
+	f.entry(layer, plan.RoleTokenStream, rowInductor, plan.PrimitiveShape{N: h, K: 2 * h * bf16Bytes, M: 2 * h * bf16Bytes, Heads: rmsNormOps}, false, false)
+}
+
 const (
 	bf16Bytes  = 2
+	fp32Bytes  = 4
 	rmsNormOps = 5 // an RMS norm's CUDA-core operations per element (square, sum, scale, weight, add)
 )
-
-// oaiLibrary is a matmul_ogs entry's Shape.Heads: which triton_kernels the build runs, and whether it routes twice.
-func oaiLibrary(r engineconfig.Runs) int {
-	switch {
-	case r.RoutesTwice:
-		return shapeflag.OAILibrary36Rebuild
-	case r.TritonKernels36:
-		return shapeflag.OAILibrary36
-	}
-	return 0
-}
 
 // fp32GateMaxTokensSM90 is the most tokens fp32_router_gemm takes on sm90 when the bf16x3 kernel is
 // allowed (gate_linear.py:443-445 _SM90_FP32_ROUTER_GEMM_MAX_TOKENS, :572-587@3b3ffc97); the
@@ -293,7 +360,7 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		entry(i, plan.RoleMoEDispatch, rowGather, plan.PrimitiveShape{N: H, M: ex.TopK}, false, false)
 		f.last().Collective = &plan.Collective{Group: f.ep}
 	}
-	entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: expertFormat,
+	entry(i, plan.RoleExperts, experts, plan.PrimitiveShape{M: ex.TopK, N: expertN, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: expertFormat,
 		Heads: scoring, KVHeads: f.ep, HeadDim: actQuant}, false, false)
 	if across {
 		entry(i, plan.RoleMoECombine, rowReduceScatter, plan.PrimitiveShape{N: H}, false, false)

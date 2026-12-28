@@ -9,6 +9,7 @@
 package waves
 
 import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/hardware"
 	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
@@ -98,6 +99,17 @@ func (Pricer) PriceRange(lo, hi *motif.Work, env *motif.Env, v *theta.View, befo
 
 var _ motif.BoundPricer = Pricer{}
 
+// smClock is the clock of c's S SMs in hertz and that clock over the one the datasheet's rounded FP32 peak implies, which
+// the other datasheet peaks are scaled by. A part that states no clock runs at the implied one.
+func smClock(c *hardware.Chip, sms float64) (clock, boost float64) {
+	implied := theta.FromTera(c.FP32Peak) / (sms * fp32FlopsPerClockPerSM)
+	if c.SMClockMHz == 0 {
+		return implied, 1
+	}
+	clock = theta.FromMega(c.SMClockMHz)
+	return clock, clock / implied
+}
+
 // price is the form over w. Its bandwidth caps read the CTAs of r, which is w but in PriceRange.
 func price(w, r *motif.Work, env *motif.Env, v *theta.View, before, limit float64) (motif.Priced, bool) {
 	out := motif.Priced{HostChannel: uint8(w.HostChannel), Resource: kernel.ResourceHost, Class: kernel.ClassUncoveredHost}
@@ -111,12 +123,17 @@ func price(w, r *motif.Work, env *motif.Env, v *theta.View, before, limit float6
 	}
 	c := env.Chip
 	S := float64(env.SMs)
-	fp32 := theta.FromTera(c.FP32Peak)
-	tc := w.TCBF16/(theta.FromTera(c.BF16Peak)*at(v, theta.EpsBF16, w.TCBF16)) +
-		w.TCFP8/(theta.FromTera(c.FP8Peak)*at(v, theta.EpsFP8, w.TCFP8)) +
-		w.TCTF32/(theta.FromTera(c.TF32Peak)*at(v, theta.EpsTF32, w.TCTF32))
+	clock, boost := smClock(c, S)
+	fp32 := clock * S * fp32FlopsPerClockPerSM
+	bf16 := theta.FromTera(c.BF16Peak) * boost
+	tc := w.TCBF16/(bf16*at(v, theta.EpsBF16, w.TCBF16)) +
+		w.TCFP8/(theta.FromTera(c.FP8Peak)*boost*at(v, theta.EpsFP8, w.TCFP8)) +
+		w.TCTF32/(theta.FromTera(c.TF32Peak)*boost*at(v, theta.EpsTF32, w.TCTF32))
 	if w.MMAV2 != 0 {
 		tc = tc * (1 + w.MMAV2*(1/v.At(theta.EpsMMA2)-1))
+	}
+	if w.TCSync != 0 {
+		tc += w.TCSync / bf16
 	}
 	cc := 0.0
 	if w.CC != 0 {
@@ -135,7 +152,22 @@ func price(w, r *motif.Work, env *motif.Env, v *theta.View, before, limit float6
 	}
 	comm := 0.0
 	if w.LinkSteps != 0 || w.LinkBytes != 0 {
-		comm += w.LinkSteps*v.At(theta.LinkAlpha) + w.LinkBytes/capbw(v.At(theta.LinkBW))
+		bw := capbw(v.At(theta.LinkBW))
+		comm += w.LinkSteps*v.At(theta.LinkAlpha) + w.LinkBytes/bw
+	}
+	for _, t := range w.Remote {
+		if t.Count != 0 {
+			comm += t.Count * smax(v.At(theta.TRemote), t.Bytes/theta.FromGiga(c.IntraNodeBwGBps), v.At(theta.P))
+		}
+	}
+	if w.Barriers != 0 {
+		comm += w.Barriers * v.At(theta.TBarrier)
+	}
+	if w.LocalTrips != 0 {
+		comm += w.LocalTrips * v.At(theta.TLocal)
+	}
+	if w.Fences != 0 && v.Has(theta.TFence) {
+		comm += w.Fences * v.At(theta.TFence)
 	}
 	if w.NVLSBytes != 0 {
 		comm += w.NVLSBytes / capbw(v.At(theta.NVLSBW))
@@ -165,14 +197,20 @@ func price(w, r *motif.Work, env *motif.Env, v *theta.View, before, limit float6
 	if w.UGdep != 0 {
 		ch += w.UGdep * v.At(theta.Lat)
 	}
+	if w.UClocks != 0 {
+		ch += w.UClocks / clock
+	}
 	perUnit := math.Max(math.Max(tc, cc+sf), (tc+cc+sf)/ilp)
 	if w.Smem != 0 {
-		perUnit = math.Max(perUnit, w.Smem/(float64(c.SharedMemoryBytesPerClockPerSM)*fp32/(S*fp32FlopsPerClockPerSM))/S)
+		perUnit = math.Max(perUnit, w.Smem/(float64(c.SharedMemoryBytesPerClockPerSM)*clock)/S)
 	}
-	if w.Clocks != 0 {
-		perUnit = math.Max(perUnit, w.Clocks/(fp32/(S*fp32FlopsPerClockPerSM))/S)
+	if w.Clocks != 0 || w.Load != 0 || w.Tail != 0 || w.Once != 0 || w.Tensor != 0 {
+		perUnit = math.Max(perUnit, pipeline(w, v, clock, S)/S)
 	}
 	thr := occEff * perUnit * S
+	if w.BodyTrips != 0 {
+		ch += w.BodyTrips * v.At(theta.TLocal)
+	}
 	mch := 0.0
 	if w.UMchain != 0 {
 		mch = w.UMchain * v.At(theta.TChain)
@@ -185,13 +223,17 @@ func price(w, r *motif.Work, env *motif.Env, v *theta.View, before, limit float6
 	tHBM := w.HBM / bw
 	l2 := v.At(theta.L2BW)
 	tL2 := w.L2 / math.Min(l2, active*l2/S*l2ActiveFactor)
+	if w.HitsQueue {
+		tL2 = tHBM + math.Max(w.L2-w.HBM, 0)/math.Min(l2, active*l2/S*l2ActiveFactor)
+		tHBM = 0
+	}
 	latPath := math.Max(perUnit*S, mch) + ch
 	if w.MemSerial != 0 {
 		// Each unit waits for its share of the launch's traffic, once per wave of units.
 		latPath += w.MemSerial * math.Max(tHBM, tL2) / waves
 	}
 	comp := waves * math.Max(thr, latPath) * w.Skew
-	if s := serial(w, v, c.SharedMemoryBytesPerClockPerSM, fp32/(S*fp32FlopsPerClockPerSM)); s != 0 {
+	if s := serial(w, v, c.SharedMemoryBytesPerClockPerSM, clock); s != 0 {
 		comp += waves * s
 	}
 	if w.SerialHBM != 0 {
@@ -201,16 +243,40 @@ func price(w, r *motif.Work, env *motif.Env, v *theta.View, before, limit float6
 	if w.Dep != 0 {
 		dep = w.Dep * v.At(theta.Lat)
 	}
-	launch := v.At(theta.TLaunch)
+	start := 0.0
+	if !w.OwnStart {
+		start = waves * v.At(theta.CCTA)
+	}
+	launch := 0.0
+	if !w.Within {
+		launch = v.At(theta.TLaunch)
+	}
 	p := v.At(theta.P)
-	if p > 0 && (math.Max(math.Max(comp, tHBM), tL2)+dep+waves*v.At(theta.CCTA)+comm+launch+host+before)*boundSlack > limit {
+	// What a unit does before its first load returns and after its last one has arrived hides behind no traffic.
+	edge := 0.0
+	if w.Tail != 0 || w.TailTrips != 0 {
+		edge = math.Min(ends(w, v, clock)*waves*w.Skew, comp)
+		comp -= edge
+	}
+	apart := comm
+	if w.Overlapped {
+		apart = 0
+	}
+	if p > 0 && (math.Max(math.Max(comp, tHBM), tL2)+dep+start+apart+launch+host+before)*boundSlack > limit {
 		return out, false
 	}
 	body := smax(smax(comp, tHBM, p), tL2, p)
-	device := body + dep + waves*v.At(theta.CCTA) + comm + launch
+	if w.Overlapped {
+		body, comm = smax(body, comm, p), 0
+	}
+	device := body + edge + dep + start + comm + launch
+	if v.Has(theta.TensorRate) {
+		device = math.Max(device, (w.Products+(w.TCBF16+w.TCFP8/fp8PerBF16)*units)/v.At(theta.TensorRate))
+	}
 	out.Device, out.Host = device, host
 	// The SMs the launch holds: its resident CTAs (the grid over its occupancy, at most every SM)
 	// for its device time beyond the launch floor, which the front end spends before any CTA runs.
+	out.Launch = launch
 	out.SM = (device - launch) * math.Min(1, w.Grid/(occ*S))
 	switch {
 	case comm > 0 && comm >= body:
@@ -221,6 +287,39 @@ func price(w, r *motif.Work, env *motif.Env, v *theta.View, before, limit float6
 		out.Resource, out.Class = kernel.ResourceSM, kernel.ClassDenseGEMM
 	}
 	return out, true
+}
+
+// pipeline is the seconds a unit's own tiles take: streams that hide the final stage of the tile before them.
+func pipeline(w *motif.Work, v *theta.View, clock, sms float64) float64 {
+	stream := w.Clocks / clock
+	if w.Tensor != 0 {
+		stream += w.Tensor / v.At(theta.EpsBF16) / clock
+	}
+	if w.Load == 0 && w.Tail == 0 && w.Once == 0 {
+		return stream
+	}
+	perByte := sms / v.At(theta.L2BW)
+	stream = math.Max(stream, w.Load*perByte)
+	if w.Fetches != 0 && v.Has(theta.TFetch) {
+		stream = math.Max(stream, w.Fetches*v.At(theta.TFetch))
+	}
+	final := w.Tail/clock + w.TailLoad*perByte
+	if w.TailTrips != 0 {
+		final += w.TailTrips * v.At(theta.Lat)
+	}
+	return (math.Max(w.Tiles, 1)-1)*math.Max(stream, final) + stream + final + w.Once/clock
+}
+
+// ends is the seconds of a unit's first dependent reads and of its last tile's final stage.
+func ends(w *motif.Work, v *theta.View, clock float64) float64 {
+	s := w.Tail / clock
+	if w.TailTrips != 0 {
+		s += w.TailTrips * v.At(theta.Lat)
+	}
+	if w.UGdep != 0 {
+		s += w.UGdep * v.At(theta.Lat)
+	}
+	return s
 }
 
 // serial is w's lockstep serial path per wave (PREREG3 amendment M): barrier rounds at t_chain,

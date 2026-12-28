@@ -46,7 +46,7 @@ func readGz(t *testing.T, path string) []byte {
 // and captured)
 // WHEN the NCCL motif costs the same launch
 // THEN grid, DRAM bytes, link and switch bytes, dependent traversals and the sync chain are round
-// 3's in every case.
+// 3's in every case but one: the one-node NVLS all-reduce, whose stages round 3 did not count (coll.go nvlsStages).
 func TestNCCLKernelIsRound3sLaunch(t *testing.T) {
 	b := readGz(t, "testdata/round3_nccl_launch.json.gz")
 	var f struct{ Cases [][16]float64 }
@@ -55,6 +55,9 @@ func TestNCCLKernelIsRound3sLaunch(t *testing.T) {
 	}
 	ops := map[float64]int{}
 	for _, c := range f.Cases {
+		if c[0] == 0 && uint8(c[4]) == coll.NCCLNVLS {
+			continue
+		}
 		ops[c[0]]++
 		inst, err := coll.NCCL{Algo: uint8(c[4]), Proto: uint8(c[5]), Channels: int64(c[6]), Loops: int64(c[7])}.Instance()
 		if err != nil {
@@ -79,7 +82,7 @@ func TestNCCLKernelIsRound3sLaunch(t *testing.T) {
 			t.Errorf("case %v: graph %g L2 %g HBM %g", c[:8], w.Graph, w.L2, w.HBM)
 		}
 	}
-	if ops[0] < 800 || ops[1] < 800 || ops[2] < 800 {
+	if ops[0] < 400 || ops[1] < 800 || ops[2] < 800 {
 		t.Fatalf("cases by op %v: the table does not span the collectives", ops)
 	}
 }

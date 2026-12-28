@@ -19,3 +19,12 @@ var (
 	fp8BlockFormat    = units.QuantFormat{PayloadBits: 8, ScaleBits: 32, BlockElements: 128 * 128}
 	fp8BlockMoEFormat = fp8BlockFormat
 )
+
+// blockFP8Row is the block-FP8 linear's row: FlashInfer's swap-AB kernel needs compute capability 9.0 exactly
+// (is_device_capability(90), vllm/utils/flashinfer.py:915-921, v0.24.0), so that DeepGEMM serves every size elsewhere.
+func (f *forwardBuilder) blockFP8Row() forwardRow {
+	if computeCapability10(f.arch) {
+		return rowDeepGEMM
+	}
+	return rowFP8Linear
+}

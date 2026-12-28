@@ -1,6 +1,7 @@
 package coll_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
@@ -18,6 +19,15 @@ func cost(t *testing.T, inst facts.Instance, s motif.Shape) []motif.Work {
 		t.Fatal(err)
 	}
 	return ws
+}
+
+// linkBytes is what a launch moves over the links, written and read.
+func linkBytes(w motif.Work) float64 {
+	b := w.LinkBytes
+	for _, r := range w.Remote {
+		b += r.Count * r.Bytes
+	}
+	return b
 }
 
 func shape(n int32, tokens, hidden int64, flags uint32) motif.Shape {
@@ -120,8 +130,8 @@ func TestNCCLInstanceRoundTrips(t *testing.T) {
 // GIVEN FlashInfer's fused all-reduce+norm in its one-shot and two-shot forms (AlgoTwoShot)
 // WHEN one message is costed on 2, 4 and 8 ranks
 // THEN the two-shot moves 2(n-1)/n S over the busiest link against the one-shot's (n-1)S (equal at
-// two ranks, fewer above), its DRAM traffic does not grow with the group, it takes more dependent
-// traversals, and an algorithm the kernel has no form for is refused.
+// two ranks, fewer above), its DRAM traffic does not grow with the group, it waits for its
+// peers more often, both wait longer for more ranks, and an algorithm the kernel has no form for is refused.
 func TestFusedTwoShotMovesTheReduceScatterAllGatherBytes(t *testing.T) {
 	const tok, h = 1024, 7168
 	S := float64(tok * h * 2)
@@ -129,17 +139,14 @@ func TestFusedTwoShotMovesTheReduceScatterAllGatherBytes(t *testing.T) {
 	for _, n := range []int32{2, 4, 8} {
 		one := cost(t, facts.Instance{Kernel: coll.KernelFusedARNorm}, shape(n, tok, h, motifs.FlagGraph))[0]
 		two := cost(t, facts.Instance{Kernel: coll.KernelFusedARNorm, Algo: coll.AlgoTwoShot}, shape(n, tok, h, motifs.FlagGraph))[0]
-		if want := 2 * float64(n-1) / float64(n) * S; two.LinkBytes != want {
-			t.Errorf("%d ranks: two-shot link bytes %g, want %g", n, two.LinkBytes, want)
+		if got, want := linkBytes(two), 2*float64(n-1)/float64(n)*S; math.Abs(got/want-1) > 1e-9 {
+			t.Errorf("%d ranks: two-shot link bytes %g, want %g", n, got, want)
 		}
 		if one.LinkBytes != float64(n-1)*S {
 			t.Errorf("%d ranks: one-shot link bytes %g, want %g", n, one.LinkBytes, float64(n-1)*S)
 		}
-		if n > 2 && two.LinkBytes >= one.LinkBytes {
-			t.Errorf("%d ranks: two-shot %g link bytes not under the one-shot's %g", n, two.LinkBytes, one.LinkBytes)
-		}
-		if two.LinkSteps <= one.LinkSteps {
-			t.Errorf("%d ranks: two-shot traversals %g not over the one-shot's %g", n, two.LinkSteps, one.LinkSteps)
+		if n > 2 && linkBytes(two) >= linkBytes(one) {
+			t.Errorf("%d ranks: two-shot %g link bytes not under the one-shot's %g", n, linkBytes(two), linkBytes(one))
 		}
 		if hbm != 0 && two.HBM != hbm {
 			t.Errorf("%d ranks: two-shot DRAM %g changed with the group (was %g)", n, two.HBM, hbm)
@@ -154,8 +161,8 @@ func TestFusedTwoShotMovesTheReduceScatterAllGatherBytes(t *testing.T) {
 
 // GIVEN SGLang's pushed and pulled all-reduces on 2, 4 and 8 ranks
 // WHEN their messages are costed
-// THEN the one-shot push sends all of a message to every peer and the two-shot forms 2(n-1)/n of it, bytes scale with the
-// message, and a push waits for fewer link traversals than a pull.
+// THEN the one-shot push sends all of a message to every peer and the two-shot forms 2(n-1)/n of it, and bytes scale
+// with the message.
 func TestPushedAndPulledAllReduceBytes(t *testing.T) {
 	for _, n := range []int32{2, 4, 8} {
 		at := func(algo uint8, tokens int64) motif.Work {
@@ -163,15 +170,12 @@ func TestPushedAndPulledAllReduceBytes(t *testing.T) {
 		}
 		S := float64(64 * 4096 * 2)
 		one, two, pull := at(coll.AlgoPushOneShot, 64), at(coll.AlgoPushTwoShot, 64), at(coll.AlgoPullTwoShot, 64)
-		if one.LinkBytes != float64(n-1)*S || two.LinkBytes != 2*float64(n-1)*S/float64(n) || pull.LinkBytes != two.LinkBytes {
-			t.Errorf("%d ranks: link bytes %v, %v, %v of a message of %v", n, one.LinkBytes, two.LinkBytes, pull.LinkBytes, S)
-		}
-		if one.LinkSteps >= two.LinkSteps || two.LinkSteps >= pull.LinkSteps {
-			t.Errorf("%d ranks: %v, %v, %v link traversals", n, one.LinkSteps, two.LinkSteps, pull.LinkSteps)
+		if linkBytes(one) != float64(n-1)*S || linkBytes(two) != 2*float64(n-1)*S/float64(n) || linkBytes(pull) != linkBytes(two) {
+			t.Errorf("%d ranks: link bytes %v, %v, %v of a message of %v", n, linkBytes(one), linkBytes(two), linkBytes(pull), S)
 		}
 		for _, a := range []uint8{coll.AlgoPushOneShot, coll.AlgoPushTwoShot, coll.AlgoPullTwoShot} {
-			if x, y := at(a, 64), at(a, 128); y.LinkBytes != 2*x.LinkBytes || y.HBM != 2*x.HBM {
-				t.Errorf("%d ranks, algorithm %d: twice the message moves %v and %v bytes, not twice %v and %v", n, a, y.LinkBytes, y.HBM, x.LinkBytes, x.HBM)
+			if x, y := at(a, 64), at(a, 128); linkBytes(y) != 2*linkBytes(x) || y.HBM != 2*x.HBM {
+				t.Errorf("%d ranks, algorithm %d: twice the message moves %v and %v bytes, not twice %v and %v", n, a, linkBytes(y), y.HBM, linkBytes(x), x.HBM)
 			}
 		}
 	}

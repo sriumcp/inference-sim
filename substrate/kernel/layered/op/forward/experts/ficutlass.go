@@ -72,7 +72,7 @@ func ficutlass(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, 
 	row := o.Row(l)
 	f := g | mm.EPFlags(ep)
 	shAt := func(m, nn, kk int64, flags uint32) motif.Shape {
-		return motif.Shape{M: m, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: f | flags}
+		return motif.Shape{M: m, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth), In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: f | flags}
 	}
 	sh := func(nn, kk int64, flags uint32) motif.Shape { return shAt(t, nn, kk, flags) }
 	// The rank's own rows (expandInputRows, both grouped GEMMs, doActivation) are the busiest rank's: every rank
@@ -144,7 +144,7 @@ func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k,
 	row := o.Row(l)
 	f := g | mm.EPFlags(ep)
 	shAt := func(m, nn, kk int64, flags uint32) motif.Shape {
-		return motif.Shape{M: m, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), In: weights, Out: plan.DtypeBF16, Flags: f | flags}
+		return motif.Shape{M: m, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth), In: weights, Out: plan.DtypeBF16, Flags: f | flags}
 	}
 	tl := busiestRankTokens(c, t, k, ep)
 	busy := func(p op.Problem) op.Problem {

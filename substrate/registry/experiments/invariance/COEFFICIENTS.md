@@ -605,3 +605,22 @@ host += rt_calls x t_rt (snapshot; results breadth-h200_sxm-r11b-*). Fitted t_rt
 physical-safe .1571 -> .1647, physical .1596 -> .1579; best map to best map .1571 -> .1579. Test 4 (S2 not worse)
 fails: not adopted; `_launch` and the Go evaluator digest unchanged.
 
+
+## 9. No number of a kernel's own (2026-12-28)
+
+Every kernel's work is counted from its source or, where the license permits, its compiled code. What is left is held in one
+place each:
+
+- **Exceptions** (`substrate/kernel/layered/motif/exceptions`): three measured counts, all of cuBLAS products, each with its
+  reason, library version, tested sizes and the error elsewhere. A price outside those sizes is marked extrapolated. The
+  package also lists the public kernels whose count is still owed (`Open`).
+- **Speeds of an SM** (`motif/trtform/speeds.go`): published throughputs, and four that NVIDIA does not publish, read from
+  timings of a kernel whose work was counted first and used for every kernel.
+- **θ** (`coefficients/layered/*.yaml`): new since section 5 are `t_remote`, `t_local`, `t_barrier` and `t_fence` (the waits of
+  an all-reduce), `t_fork` (a second device stream), `t_fetch` and `tensor_rate` (Blackwell: the depth step of a product fed
+  from memory, and the rate held within the power limit), and `t_unrecorded` on every GPU (the host's time per operation in a
+  pass that replays no recorded graph, read from start-up logs). `theta/complete_test.go` refuses a set that lacks a cost
+  without a written reason.
+
+`internal/repocheck` refuses any other numeric constant on the pricing path. The per-release launch factors of SGLang
+(`sglang-builds.yaml`), fitted to whole runs, are gone.

@@ -95,6 +95,10 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	if v20 {
 		mix = shapeflag.SeparateMix
 	}
+	jitCache := 0
+	if v20 || v21 {
+		jitCache = shapeflag.TritonCache
+	}
 	experts, err := f.dsv4Experts(v20, v21)
 	if err != nil {
 		return err
@@ -142,7 +146,7 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	if v21 {
 		draft.attention(true)
 	}
-	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: wqa.N, K: H, Format: fp8}, false, false)
+	entry(i, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: wqa.N, K: H, Format: fp8}, false, false)
 	f.join()
 	// linear puts one bf16 projection of the hidden states on stream lane at most max tokens (0: always).
 	linear := func(w, lane, max int) {
@@ -182,7 +186,7 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 		cmpLane, idxLane, idxCmpLane = 0, 1, 1
 	}
 	draft.attention(true)
-	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: hl * d, K: ql, Format: fp8}, false, false)
+	entry(i, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: hl * d, K: ql, Format: fp8}, false, false)
 	f.join()
 	// From v0.22 the insert writes the query padded to FlashMLA's heads; before, in place, and F.pad follows it.
 	insertHeads, padAfter := hp, (v20 || v21) && hl < hp
@@ -197,7 +201,7 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 	}
 	if c4 {
 		ih, idd := idx.NumQHeads, idx.HeadDim
-		entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: iwq.N, K: ql, Format: fp8}, false, false)
+		entry(i, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: iwq.N, K: ql, Format: fp8}, false, false)
 		f.lane(idxLane, 0)
 		if v20 {
 			linear(icmp.N, idxCmpLane, 0)
@@ -213,7 +217,7 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 		f.lane(idxCmpLane, 0)
 	}
 	if draft == nil {
-		entry(i, plan.RoleCompressor, rowTritonEW, plan.PrimitiveShape{HeadDim: d, N: save.BytesPerToken, K: recBytes, Window: r}, false, false)
+		entry(i, plan.RoleCompressor, rowTritonEW, plan.PrimitiveShape{HeadDim: d, N: save.BytesPerToken, K: recBytes, Window: r, M: jitCache}, false, false)
 		f.lane(cmpLane, 0)
 	}
 	// The indexer's scoring and top-k (indexer_op) run after the join, on the default stream, ahead of
@@ -237,13 +241,13 @@ func dsv4Block(f *forwardBuilder, i int, kind *model.LayerKind, draft *dsv4Draft
 		entry(i, plan.RoleTokenStream, rowTritonEW, plan.PrimitiveShape{N: hl * d, K: hl * d * 2, M: hl * d * 2}, false, false)
 	}
 	// FlashMLA sparse attention.
-	entry(i, plan.RoleSparseMLA, rowFlashMLA, plan.PrimitiveShape{Heads: hp, HeadDim: d, Window: att.Window, K: r, M: topk, N: dsv4CacheBytes}, false, false)
+	entry(i, plan.RoleSparseMLA, rowFlashMLA, plan.PrimitiveShape{Heads: hp, HeadDim: d, Window: att.Window, K: r, M: topk, N: dsv4CacheBytes, KVHeads: jitCache}, false, false)
 	f.join()
 	draft.attention(false)
 	// The grouped o_proj and wo_b (RowParallel), then the all-reduce.
 	entry(i, plan.RoleGroupedOProj, rowDeepGEMM, plan.PrimitiveShape{Heads: hl, HeadDim: d, Experts: gl, N: ol}, false, false)
 	f.join()
-	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: wob.N, K: gl * ol, Format: fp8}, false, false)
+	entry(i, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: wob.N, K: gl * ol, Format: fp8}, false, false)
 	entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)
 	f.join()
 	across := f.ep > 1 && tp == 1
@@ -284,8 +288,8 @@ type dsv4ExpertsKernel struct {
 // dsv4Experts is the experts' kernel of the DeepSeek-V4 family at a release.
 func (f *forwardBuilder) dsv4Experts(v20, v21 bool) (dsv4ExpertsKernel, error) {
 	// MegaMoE is one DeepGEMM launch of the group's dispatch, both GEMMs and the combine, on MXFP4 weights and block-FP8
-	// activations as FlashInfer's are (deep_gemm csrc/jit_kernels/heuristics/mega_moe.hpp). The launch overlaps the parts; no
-	// public timing says by how much, so the parts are priced one after another, an upper bound.
+	// activations as FlashInfer's are (deep_gemm csrc/jit_kernels/heuristics/mega_moe.hpp). The launch exchanges the group's
+	// tokens itself (shapeflag.MegaMoE).
 	mega := runsMegaMoEBackend(f.eng)
 	if mega && (!computeCapability10(f.arch) || f.ep < 2 || f.tp != 1) {
 		return dsv4ExpertsKernel{}, fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's MegaMoE experts are lowered for expert parallelism across " +
@@ -308,6 +312,9 @@ func (f *forwardBuilder) dsv4Experts(v20, v21 bool) (dsv4ExpertsKernel, error) {
 			moe, moeShape.HeadDim = rowTRTLLMMoE, shapeflag.ActFP8Group
 			// No monolithic class takes the checkpoint's sqrtsoftplus scoring (config.json scoring_func).
 			moeShape.Heads = shapeflag.SeparateSelection
+			if mega {
+				moeShape.Heads |= shapeflag.MegaMoE
+			}
 			if (v21 || v20) && !mega {
 				moeShape.Heads |= shapeflag.PackInTorch
 			}
@@ -353,9 +360,8 @@ func (f *forwardBuilder) dsv4FFN(entry entryFunc, i int, kind *model.LayerKind, 
 	// mHC before the FFN, the MoE and its all-reduce.
 	entry(i, plan.RoleHyperConn, rowTileLang, plan.PrimitiveShape{N: H, K: mix.hc, M: dsv4SinkhornIters, Heads: mix.heads, Window: mix.norm}, false, false)
 	f.join()
-	entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
-	f.join()
-	across := f.ep > 1 && tp == 1
+	f.router(i, router.N, H, true, false)
+	across := f.ep > 1 && tp == 1 && !x.mega // MegaMoE's launch exchanges the tokens itself
 	if across {
 		dispatched := units.QuantFormat{}
 		if x.row == rowHumming {
@@ -381,14 +387,14 @@ func (f *forwardBuilder) dsv4FFN(entry entryFunc, i int, kind *model.LayerKind, 
 	}
 	is := sgu.N / 2
 	isr := (is + 128*tp - 1) / (128 * tp) * 128 // block-fp8 TP pad (nvidia/model.py:100-107)
-	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: 2 * isr, K: H, Format: fp8}, false, false)
+	entry(i, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: 2 * isr, K: H, Format: fp8}, false, false)
 	f.lane(aux, dsv4SharedStreamMax)
 	entry(i, plan.RoleTokenStream, rowActAndMul, plan.PrimitiveShape{N: isr, K: 2 * isr * 2, M: isr * 2, Heads: 6, KVHeads: 1}, false, false)
 	f.lane(aux, dsv4SharedStreamMax)
-	entry(i, plan.RoleLinear, rowFP8Linear, plan.PrimitiveShape{N: H, K: isr, Format: fp8}, false, false)
+	entry(i, plan.RoleLinear, f.blockFP8Row(), plan.PrimitiveShape{N: H, K: isr, Format: fp8}, false, false)
 	f.lane(aux, dsv4SharedStreamMax)
 	if f.ep > 1 {
-		if !across {
+		if !across && !x.mega {
 			// Inside one tensor-parallel group every rank holds every token: no dispatch runs
 			// (fused_moe/config.py:1093-1096 use_all2all_kernels) and the layer's all-reduce adds the ranks' shares.
 			if x.row != rowTRTLLMMoE {
@@ -397,7 +403,7 @@ func (f *forwardBuilder) dsv4FFN(entry entryFunc, i int, kind *model.LayerKind, 
 			}
 			x.shape.Heads |= shapeflag.OwnTokens
 		}
-		entry(i, plan.RoleExperts, x.row, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
+		entry(i, plan.RoleExperts, x.row, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: mxfp4Format,
 			Heads: x.shape.Heads, HeadDim: x.shape.HeadDim, KVHeads: f.ep}, false, false)
 		f.join()
 		if across {
@@ -405,13 +411,18 @@ func (f *forwardBuilder) dsv4FFN(entry entryFunc, i int, kind *model.LayerKind, 
 			f.last().Collective = &plan.Collective{Group: f.ep}
 		}
 	} else {
-		entry(i, plan.RoleExperts, x.row, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: mxfp4Format,
+		entry(i, plan.RoleExperts, x.row, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: mxfp4Format,
 			Heads: x.shape.Heads, HeadDim: x.shape.HeadDim}, false, false)
 		f.join()
 	}
 	if beside != nil {
 		beside()
 	}
+	steps := 2 // the scale and the sum; MegaMoE's router applies the scale
+	if x.mega {
+		steps = 1
+	}
+	f.addShared(i, H, rowAten, steps)
 	entry(i, plan.RoleAllReduce, rowCustomAR, plan.PrimitiveShape{N: H}, true, false)
 	f.join()
 	return nil

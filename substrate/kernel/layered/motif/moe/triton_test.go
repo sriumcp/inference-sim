@@ -1,6 +1,7 @@
 package moe_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -129,5 +130,37 @@ func TestFusedMoEOverUnquantizedWeights(t *testing.T) {
 		if _, err := run(big, 0, in, blk); err == nil {
 			t.Errorf("%q weights with a scale block of %d run", in, blk)
 		}
+	}
+}
+
+// GIVEN fused_moe_kernel over block-FP8 weights on a GPU that swaps its operands, one expert
+// WHEN the model is deeper, a tile is only partly filled, or the tile's depth step is less than a line of the L2
+// THEN every depth step costs the same clocks on top of a fixed start and end; an empty row of a tile takes the tile's time but is
+// not read; and a step of half a line takes each line twice from the L2, not from the HBM.
+func TestFusedMoEOverBlockScaledWeightsCountsItsDepthSteps(t *testing.T) {
+	run := func(tile [3]uint16, m, k int64) motif.Work {
+		s := motif.Shape{M: m, N: 512, K: k, Batch: 1, Groups: 1, In: plan.DtypeFP8, Flags: moe.BlockFlags(128)}
+		ws, err := moe.FusedMoE(facts.Instance{Kernel: moe.KernelFusedMoE, Tile: tile, Warps: 4, Stages: 3}, s, motif.Load{}, facts.KernelFacts{}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ws[0]
+	}
+	line, half := [3]uint16{64, 64, 128}, [3]uint16{16, 256, 64}
+	for _, tile := range [][3]uint16{line, half} {
+		a, b, c := run(tile, 64, 2048).UClocks, run(tile, 64, 4096).UClocks, run(tile, 64, 6144).UClocks
+		if step := b - a; step <= 0 || math.Abs(step-(c-b)) > 1e-6*step || a <= step {
+			t.Errorf("tile %v: %g, %g and %g clocks at 2,048, 4,096 and 6,144 deep", tile, a, b, c)
+		}
+	}
+	full, part := run(line, 64, 4096), run(line, 40, 4096)
+	if part.UClocks != full.UClocks || part.Grid != full.Grid {
+		t.Errorf("a tile of 40 rows takes %g clocks on %g CTAs, one of 64 %g on %g", part.UClocks, part.Grid, full.UClocks, full.Grid)
+	}
+	if part.HBM >= full.HBM || part.L2 >= full.L2 {
+		t.Errorf("a tile of 40 rows reads %g bytes (%g from the L2), one of 64 %g (%g)", part.HBM, part.L2, full.HBM, full.L2)
+	}
+	if w := run(half, 16, 4096); w.L2 < 1.7*w.HBM {
+		t.Errorf("a step of half a line takes %g bytes from the L2 for %g of the HBM", w.L2, w.HBM)
 	}
 }

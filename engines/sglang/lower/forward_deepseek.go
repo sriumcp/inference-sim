@@ -16,7 +16,6 @@ import (
 
 	blissglang "github.com/inference-sim/inference-sim/engines/sglang"
 	"github.com/inference-sim/inference-sim/engines/sglang/config"
-	"github.com/inference-sim/inference-sim/engines/sglang/kernels/dispatch"
 )
 
 // The rows the family adds: the block-FP8 linear on DeepGEMM, or on FlashInfer's TRT-LLM kernels where the deployment states
@@ -112,11 +111,14 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		if err != nil && f.err == nil {
 			f.err = err
 		}
+		if rel.SerialDeepGEMM && r == rowDeepGEMM {
+			k = serialDeepGEMM(k)
+		}
 		if rel.WideDeepGEMM && major == 10 && r == rowDeepGEMM {
 			k = wideDeepGEMM(k)
 		}
-		if rel.CutlassFP4Linears && r == rowFP4Linear {
-			k.Version = dispatch.CutlassFP4
+		if r == rowFP4Linear && rel.FlashInferLinears != "" {
+			k.Version = rel.FlashInferLinears
 		}
 		return k
 	}
@@ -199,6 +201,15 @@ type deepseekForward struct {
 }
 
 func (f *deepseekForward) entry(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool) *plan.LoweredLayer {
+	if r == rowTRTExperts {
+		s.Heads |= shapeflag.PaddedToTile
+		if !f.rel.CopiesExpertScales {
+			s.Heads |= shapeflag.ScalesInOrder
+		}
+		if !quantizesSerially(s.Format, f.rel) {
+			s.Heads |= shapeflag.LinkedToQuantizer
+		}
+	}
 	l := plan.LoweredLayer{Layer: layer, Primitive: r.prim, KernelImpl: f.row(r), Shape: s, Role: role, Join: f.opens}
 	f.opens = false
 	if coll && f.tp > 1 {
@@ -263,20 +274,33 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 		return err
 	}
 	f.join(i, false)
+	above := plan.StepWhen{}
+	if qkvA.WeightDType == model.DTypeBF16 && f.fewRows(qkvA.N, f.H) {
+		opens := f.opens
+		f.entry(i, plan.RoleLinear, rowJIT, plan.PrimitiveShape{N: qkvA.N, K: f.H, Format: bf16Format}, false).When.MaxTokens = smallRouterTokens
+		above.MinTokens, f.opens = smallRouterTokens+1, opens
+	}
 	if err := linear(qkvA, qkvA.N, f.H); err != nil {
 		return err
 	}
+	(*f.into)[len(*f.into)-1].When = above
 	f.entry(i, plan.RoleMLANorms, rowRMSNorm, plan.PrimitiveShape{N: ql}, false)
 	f.entry(i, plan.RoleMLANorms, rowRMSNorm, plan.PrimitiveShape{N: lat}, false).Stream = 1
 	if err := linear(qB, hl*qk, ql); err != nil {
 		return err
 	}
+	joined := sparse && gemm("index_wq_b") != nil && !pooled(kind)
+	(*f.into)[len(*f.into)-1].Join = joined
 	if sparse && f.p.Drafts.Chain == 0 { // a captured decode projects its queries on the auxiliary stream, under the indexer (AFM forward_absorb_prepare); a verify does not
 		q := &(*f.into)[len(*f.into)-1]
 		q.Stream, q.StreamMaxTokens = 1, f.decodeMax
 	}
+	joins := !sparse && f.cache == plan.DtypeFP8 && f.attentionRow == rowTRTAttention // forward_mla.py _fuse_rope_for_trtllm_mla
 	if rope > 0 {
-		f.entry(i, plan.RoleRotary, rowJIT, plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: rope}, false)
+		r := f.entry(i, plan.RoleRotary, rowJIT, plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: rope}, false)
+		if joins {
+			r.When.Prompt = true
+		}
 	}
 	f.entry(i, plan.RoleMLAKVWrite, rowJIT, plan.PrimitiveShape{KVHeads: 1, HeadDim: lat + rope, Format: units.QuantFormat{PayloadBits: f.cache.Bits()}}, false)
 	_, expand, err := f.linear(kvB)
@@ -284,6 +308,12 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 		return err
 	}
 	attn := plan.PrimitiveShape{Heads: hl, KVHeads: 1, HeadDim: lat, N: nope, K: rope, M: vd, Window: trtDecodeRows, Dtype: f.cache, Format: expand}
+	if joins {
+		attn.Experts = shapeflag.JoinsQuery
+	}
+	if !f.rel.SerialLatentDecode && f.attentionRow == rowTRTAttention {
+		attn.Experts |= shapeflag.LinkedDecode
+	}
 	role := plan.RoleMLAAttention
 	if f.p.Graphs.Other == plan.LaunchPiecewise { // a captured prefill runs absorbed, an eager one multi-head
 		role, attn.Window = plan.RoleMLAAttentionQV, max(int(f.p.Graphs.Ceiling), 1)
@@ -301,8 +331,21 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 			if wq.WeightDType == model.DTypeBF16 || format == nvfp4Format { // the indexer is outside the checkpoint's 4-bit layers
 				r, format = rowDeepGEMM, bf16Format
 			}
-			index := f.entry(i, plan.RoleDSAIndexer, r, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, KVHeads: ix.CompressRatio, M: att.IndexTopK, N: ql, K: f.H, Format: format}, false)
-			index.Shape.Window = f.indexBuild()
+			shape := plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, KVHeads: ix.CompressRatio, M: att.IndexTopK, N: ql, K: f.H, Format: format}
+			shape.Window = f.indexBuild()
+			if !joined {
+				f.entry(i, plan.RoleDSAIndexer, r, shape, false)
+			} else {
+				// The index joins its streams after its projections, its rotations and its store (nsa_indexer.py forward,
+				// _get_q_k_bf16@v0.5.12); its projections run beside query projection b (forward_mla.py forward_absorb_prepare).
+				for part := shapeflag.IndexProjections; part <= shapeflag.IndexScores; part++ {
+					one := shape
+					one.Window |= part << shapeflag.IndexPartShift
+					if l := f.entry(i, plan.RoleDSAIndexer, r, one, false); part > shapeflag.IndexProjections {
+						l.Join = true
+					}
+				}
+			}
 		}
 		role, attn.Window = plan.RoleDSAAttention, att.IndexTopK
 		if f.neverWhole {
@@ -314,6 +357,12 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 		return err
 	}
 	return f.mlp(i, kind)
+}
+
+// pooled is whether the layer's index keeps one key for several tokens (dsa_indexer_kpool.py).
+func pooled(kind *model.LayerKind) bool {
+	ix := nodeOf(kind, model.Op("Attention"), "block_index_scores")
+	return ix != nil && ix.CompressRatio > 1
 }
 
 // indexBuild is what the release does in the sparse attention's index.
@@ -341,7 +390,7 @@ func (f *deepseekForward) mlp(i int, kind *model.LayerKind) error {
 		defer f.entry(i, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: f.H, K: customARMaxBytes}, true)
 	}
 	ex := nodeOf(kind, model.Op("GroupedGEMM"), "experts")
-	up, side := gemm("mlp_gate_up"), 0
+	up, side, fp4Experts := gemm("mlp_gate_up"), 0, false
 	if ex != nil {
 		up, side = gemm("shared_gate_up"), decodeMax
 		router := gemm("router")
@@ -356,9 +405,10 @@ func (f *deepseekForward) mlp(i int, kind *model.LayerKind) error {
 		if !ok {
 			return &NotLowered{Name: fmt.Sprintf("the DeepSeek family's routed experts over %s weights on the layered core", d), Issue: issueLower}
 		}
-		f.entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: f.H, Format: bf16Format}, false)
-		f.entry(i, plan.RoleExperts, f.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N * f.ep / f.tp, K: f.H, Heads: f.mode, HeadDim: f.aligned, KVHeads: f.ep,
-			Experts: ex.Experts, Spread: ex.SpreadMilli(), Format: format}, false)
+		fp4Experts = d == model.DTypeNVFP4
+		f.router(i, router.N, f.rel.CastsRoutingScores && f.expertsRow == rowTRTExperts)
+		f.entry(i, plan.RoleExperts, f.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N * f.ep / f.tp, K: f.H, Heads: f.mode | f.routing(d), HeadDim: f.aligned, KVHeads: f.ep,
+			Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: format}, false)
 	}
 	if up == nil || up.N%(2*f.tp) != 0 {
 		return fmt.Errorf("layer 6 (engine lowering): layer kind %q lacks its gated MLP, or does not shard over %d ranks", kind.ID, f.tp)
@@ -367,8 +417,81 @@ func (f *deepseekForward) mlp(i int, kind *model.LayerKind) error {
 	if err != nil {
 		return err
 	}
-	f.entry(i, plan.RoleGatedMLP, r, plan.PrimitiveShape{N: up.N / 2 / f.tp, K: f.H, M: side, Format: format}, false)
+	mlp := plan.PrimitiveShape{N: up.N / 2 / f.tp, K: f.H, M: side, Format: format}
+	if ex != nil && format == nvfp4Format && !f.rel.ActivatesApart && up.N/f.tp%fusedActivationColumns == 0 {
+		mlp.Heads = shapeflag.FusedActivation
+	}
+	f.entry(i, plan.RoleGatedMLP, r, mlp, false)
+	if ex == nil {
+		return nil
+	}
+	if !fp4Experts || f.expertsRow != rowTRTExperts || f.rel.AddsSharedApart {
+		f.addShared(i)
+		return nil
+	}
+	// A decode graph's experts add the shared expert's output in their last reduction, which is priced with them.
+	bound := decodeMax
+	if !f.rel.AddsSharedAtAnySize {
+		bound = min(bound, addsSharedTokens)
+	}
+	f.addShared(i).When.Prompt = true
+	f.addShared(i).When = plan.StepWhen{NoPrompt: true, MinTokens: bound + 1}
+	f.opens = true
 	return nil
+}
+
+// The columns of the shared expert's up product that its fused kernel takes whole (deepseek_v2.py, fc1_n % 128).
+const fusedActivationColumns = 128
+
+// The most tokens at which the experts' last reduction adds the shared expert's output (SGLANG_MOE_DEFERRED_FINALIZE_MAX_TOKENS).
+const addsSharedTokens = 192
+
+// fewRows is whether a bf16 projection of k columns to n runs the kernel for few rows (deepseek_v2.py prepare_qkv_latent).
+func (f *deepseekForward) fewRows(n, k int) bool {
+	if f.rel.OneShapeFewRows {
+		return n == 2112 && k == 7168
+	}
+	return n%16 == 0 && k%256 == 0
+}
+
+// The gate of DeepSeek's width runs a kernel written for it up to smallRouterTokens tokens (deepseek_v2.py MoEGate.forward).
+const smallRouterTokens, smallRouterWidth = 16, 7168
+
+// router is the gate over experts experts and, where casts, the cast of its bf16 scores to the fp32 the routing takes; the small
+// kernel writes fp32.
+func (f *deepseekForward) router(i, experts int, casts bool) {
+	var above plan.StepWhen
+	opens := f.opens
+	if f.H == smallRouterWidth && (experts == 256 || experts == 384) {
+		f.entry(i, plan.RoleGateFP32, rowJIT, plan.PrimitiveShape{M: smallRouterTokens, N: experts, K: f.H, Format: bf16Format}, false).When.MaxTokens = smallRouterTokens
+		above.MinTokens, f.opens = smallRouterTokens+1, opens
+	}
+	f.entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: experts, K: f.H, Format: bf16Format}, false).When = above
+	if casts {
+		f.entry(i, plan.RoleTokenStream, rowAt, plan.PrimitiveShape{N: experts, K: experts * bf16Bytes, M: experts * fp32Bytes, Heads: 1}, false).When = above
+	}
+}
+
+// routing is what the release launches to route the experts of weights d on FlashInfer's kernels.
+func (f *deepseekForward) routing(d model.DType) int {
+	if f.expertsRow != rowTRTExperts {
+		return 0
+	}
+	var b int
+	if f.rel.CastsRoutingBias && d == model.DTypeFP8 {
+		b |= shapeflag.CastsBias
+	}
+	if f.rel.RoutesApart {
+		b |= shapeflag.RoutesApart
+	}
+	return b
+}
+
+// addShared adds the shared expert's output to the routed experts', scaled, in one launch once both streams are done
+// (deepseek_v2.py maybe_fuse_routed_scale_and_shared_add; mega_moe.py y.add_).
+func (f *deepseekForward) addShared(i int) *plan.LoweredLayer {
+	f.opens = true
+	return f.entry(i, plan.RoleTokenStream, rowAt, plan.PrimitiveShape{N: f.H, K: 2 * f.H * bf16Bytes, M: f.H * bf16Bytes, Heads: 1}, false)
 }
 
 // drafter is one pass of the checkpoint's MTP layer (models/deepseek_nextn.py DeepseekModelNextN.forward@v0.5.12): the shared

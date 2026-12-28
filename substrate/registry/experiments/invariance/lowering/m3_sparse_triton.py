@@ -27,7 +27,7 @@ from triton.compiler import ASTSource
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cubin_facts  # noqa: E402
 
-SRC, OUT = sys.argv[1], sys.argv[2]
+SRC, OUT = sys.argv[1], sys.argv[2]; ARCH=int(sys.argv[3]) if len(sys.argv)>3 else 90
 NVDISASM = os.path.join(os.path.dirname(triton.__file__), "backends/nvidia/bin/nvdisasm")
 INS = re.compile(r"^\s*/\*([0-9a-f]+)\*/\s+(.*?);")
 
@@ -118,11 +118,18 @@ def run(i):
     while not isinstance(kernel, triton.runtime.jit.JITFunction):
         kernel = kernel.fn
     sig = {p: pointers.get(p, "i32") for p in inspect.signature(kernel.fn).parameters if p not in const}
-    src = ASTSource(fn=kernel, signature={**sig, **{c: "constexpr" for c in const}}, constexprs=const)
-    r = triton.compile(src, target=GPUTarget("cuda", 90, 32), options={"num_warps": warps, "num_stages": stages})
+    ONE = {"stride_qd","stride_kv_d","stride_tk","stride_od","stride_q_d","stride_ik_d","stride_s_k","stride_ti_t","stride_ts_t","stride_tif_t","stride_l_h","stride_lse_h","stride_outd","stride_o_d","stride_out_d","local_blocks"}
+    FREE = {"seq_lens","prefix_lens","decode_query_len","total_q","num_kv_heads","num_kv_chunks","num_topk_chunks","chunk_blocks","num_idx_heads","stride_l_b","cu_seqlens"} if name.startswith(("CodeAttend_","CodeScore_","CodeTopK_")) else {"decode_query_len","total_q","num_kv_heads","num_kv_chunks","num_topk_chunks","chunk_blocks","num_idx_heads"}
+    params = list(inspect.signature(kernel.fn).parameters); const = dict(const)
+    for p in params:
+        if p in ONE and p not in const: const[p] = 1; sig.pop(p)
+    attrs = {(i,): [["tt.divisibility", 16]] for i, p in enumerate(params) if p in sig and p not in FREE and sig[p] != "fp32"}
+    if name.endswith(("_1_1", "_16")) or i == 0: print("//", name, "i32 left", [p for i, p in enumerate(params) if p in sig and (i,) not in attrs], "ones", [p for p in params if const.get(p) == 1 and p in ONE], "div", [params[k[0]] for k in attrs if sig[params[k[0]]]=="i32"], flush=True)
+    src = ASTSource(fn=kernel, signature={**sig, **{c: "constexpr" for c in const}}, constexprs=const, attrs=attrs)
+    r = triton.compile(src, target=GPUTarget("cuda", ARCH, 32), options={"num_warps": warps, "num_stages": stages})
     base = os.path.join(OUT, name)
     open(base + ".cubin", "wb").write(r.asm["cubin"])
-    o = subprocess.run([NVDISASM, "-c", base + ".cubin"], capture_output=True, text=True, check=True)
+    o = subprocess.run([NVDISASM, "-c", "-hex", base + ".cubin"], capture_output=True, text=True, check=True)
     open(base + ".sass", "w").write(o.stdout)
     f = facts(name, warps, r.metadata.shared)
     return "\t{%s}: {%s}," % (", ".join((name.split("_") + ["0"])[:3]), ", ".join("%s: %d" % (k, v) for k, v in f.items() if v))
@@ -146,6 +153,9 @@ def main():
     compile_kernel("CodeAttendDecode_16", att._gqa_sparse_decode_kernel,
                    dict(q_ptr=bf, kv_cache_ptr=bf, t_ptr=i4, o_ptr=bf, lse_ptr=f4, block_table_ptr=i4, seq_lens=i4, sm_scale="fp32"),
                    dict(keys, NUM_TOPK_CHUNKS=16, BLOCK_SIZE_H=16, BLOCK_SIZE_D=128, BLOCK_SIZE_T=16, USE_FP8=False, USE_PDL=True))
+    compile_kernel("CodeAttendDecode_16_1", att._gqa_sparse_decode_kernel,
+                   dict(q_ptr=bf, kv_cache_ptr="*fp8e4nv", t_ptr=i4, o_ptr=bf, lse_ptr=f4, block_table_ptr=i4, seq_lens=i4, sm_scale="fp32"),
+                   dict(keys, NUM_TOPK_CHUNKS=16, BLOCK_SIZE_H=16, BLOCK_SIZE_D=128, BLOCK_SIZE_T=16, USE_FP8=True, USE_PDL=True))
     for c in (1, 2, 4, 8, 16):
         compile_kernel(f"CodeAttendMerge_{c}", att._merge_topk_attn_out_kernel, dict(o_ptr=bf, lse_ptr=f4, out_ptr=bf),
                        dict(NUM_TOPK_CHUNKS=c, BLOCK_SIZE_D=128, USE_PDL=True))
@@ -164,7 +174,7 @@ def main():
         for q in (1, 2, 4, 8):
             compile_kernel(f"CodeScoreDecode_{h}_{q}", idx._decode_index_score_kernel, dict(q_ptr=bf, ik_cache_ptr=bf, score_ptr=f4, block_table_ptr=i4, seq_lens=i4),
                            dict(keys, num_idx_heads=h, head_dim=128, BLOCK_SIZE_Q=q, USE_PDL=True), 4, 2 if h > 1 and q > 1 else 3)
-    with multiprocessing.get_context("fork").Pool(min(3, os.cpu_count() or 1)) as pool:
+    with multiprocessing.get_context("fork").Pool(min(4, os.cpu_count() or 1)) as pool:
         print("\n".join(pool.map(run, range(len(JOBS)), chunksize=1)))
 
 

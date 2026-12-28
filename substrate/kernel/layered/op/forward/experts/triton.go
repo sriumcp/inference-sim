@@ -143,7 +143,7 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		if naive {
 			f |= mm.FlagNaive
 		}
-		return problem(row, dispatch.ProblemGroupedGEMM, motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), Busy: tl,
+		return problem(row, dispatch.ProblemGroupedGEMM, motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth), Busy: tl,
 			In: in, Out: plan.DtypeBF16, Flags: f})
 	}
 	// fp8 payload and one fp32 scale per group of edge elements

@@ -62,6 +62,9 @@ const (
 	FlagPairedRows
 	// FlagFP4Keys: the indexer's cached keys hold 4-bit values (MQARagged, MQAPaged).
 	FlagFP4Keys
+	// FlagTriton: the compressor and the prefill's cache gather are Triton kernels (vLLM up to v0.21), not CuTe DSL ones
+	// (CompressStore, ChunkStream; csa/triton.go).
+	FlagTriton
 )
 
 // Launch geometry, as round 3 states it from the kernels' sources (counts and integers).
@@ -244,7 +247,7 @@ func HCHead(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, 
 // record). Shape: M tokens, N head dim, K bytes per emitted record, Batch the records emitted times
 // the ratio (exact: decode tokens emit 1/ratio each), Groups the ratio; FlagGraph. The per-record
 // work is coff·ratio·head·8 (coff 2 at ratio 4, the overlapped window: compressor.py:271-390).
-func CompressStore(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+func CompressStore(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	t, hd, rec, r := max(s.M, 1), s.N, s.K, s.Groups
 	if hd <= 0 || r <= 0 || s.Batch < 0 {
 		return dst, fmt.Errorf("compress store: head %d, ratio %d, emitted %d", hd, r, s.Batch)
@@ -254,6 +257,9 @@ func CompressStore(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.Kernel
 		coff = 2
 	}
 	emit := float64(s.Batch) / float64(r)
+	if s.Flags&FlagTriton != 0 {
+		return tritonCompress(&s, coff, emit, env, dst)
+	}
 	w := motif.NewWork()
 	w.Grid, w.Units = float64(t), float64(t)
 	w.Occ = 8
@@ -545,12 +551,15 @@ func FMLAPrefill(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 // ChunkStream (lower_sparse.ew), once per request chunk. Shape: M chunks, N the bytes all chunks
 // move (float bits), K the element bytes; FlagGraph. 256 threads x 8 elements per CTA, 4 ops per
 // element, 8 CTAs per SM.
-func ChunkStream(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
+func ChunkStream(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	nch, eb := s.M, s.K
 	if nch <= 0 || eb <= 0 {
 		return dst, fmt.Errorf("chunk stream: chunks %d, element bytes %d", nch, eb)
 	}
 	nb := math.Max(Float(s.N)/float64(nch), 1)
+	if s.Flags&FlagTriton != 0 {
+		return tritonGather(&s, nb, env, dst)
+	}
 	w := motif.NewWork()
 	g := math.Max(math.Ceil(ratio(nb, 1, eb*streamElems)), 1)
 	w.Grid, w.Units = g, g
@@ -633,9 +642,8 @@ const tagStream = 0xff
 
 // The tags of the kernels outside the family's first range of ids (dsa.go).
 const (
-	tagTRTSparse = 0xfe
-	tagFastTopK  = 0xfd
-	tagTileLang  = 0xfc
+	tagFastTopK = 0xfd
+	tagTileLang = 0xfc
 	// The block-sparse kernels (msa.go) take the six tags from here, and Triton's (msatriton.go) the eight from tagBlockTriton.
 	tagBlockSparse = 0xe0
 	tagBlockTriton = 0xe8
@@ -647,8 +655,6 @@ func Tag(k facts.KernelID) uint32 {
 	switch k {
 	case motifs.KernelStream:
 		return tagStream << TagShift
-	case KernelTRTSparse:
-		return tagTRTSparse << TagShift
 	case KernelFastTopK:
 		return tagFastTopK << TagShift
 	case KernelTileLangSparse:
@@ -662,6 +668,9 @@ func Tag(k facts.KernelID) uint32 {
 	if k >= KernelTritonAttend && k <= KernelTritonTopKMerge {
 		return uint32(tagBlockTriton+k-KernelTritonAttend) << TagShift
 	}
+	if k < KernelHCPrenorm || k > KernelFP8BatchedGEMM {
+		panic(fmt.Sprintf("csa: kernel %d has no tag", k)) // else KernelOf reads back another kernel, or none
+	}
 	return uint32(k-KernelHCPrenorm+1) << TagShift
 }
 
@@ -673,8 +682,6 @@ func KernelOf(flags uint32) (facts.KernelID, bool) {
 		return 0, false
 	case t == tagStream:
 		return motifs.KernelStream, true
-	case t == tagTRTSparse:
-		return KernelTRTSparse, true
 	case t == tagFastTopK:
 		return KernelFastTopK, true
 	case t == tagTileLang:

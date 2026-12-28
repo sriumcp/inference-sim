@@ -102,7 +102,10 @@ func TestOfFillsEverySetting(t *testing.T) {
 		// checkpoint's quantization (vLLM's ModelConfig._verify_quantization), not read from
 		// an engine block key, and it needs the checkpoint, which Of does not see. core/kernelmodel's lowerQuantization
 		// states it for the checkpoints core/quantization covers; the others price the graph as stored.
-		"Settings.ServedWeights": true}
+		"Settings.ServedWeights": true,
+		// MXFP8MoEActivation holds where the block states the experts' activation and nothing else, so a block with every field
+		// stated is not one (engineconfig TestAStatedMoEActivationKeepsTheCheckpointsMethod).
+		"Settings.MXFP8MoEActivation": true}
 	var unfilled []string
 	for _, m := range missing {
 		if !noKey[m] {
