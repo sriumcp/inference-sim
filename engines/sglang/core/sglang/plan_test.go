@@ -217,11 +217,11 @@ func TestSchedConfigFollowsSGLangsArithmeticWhereNoScenarioReachesIt(t *testing.
 // memKernel is a cost model with fixed resident bytes; PoolPlan reads nothing else of it.
 type memKernel struct {
 	kernel.Kernel
-	weights, perToken int64
+	weights, perToken, drafter, scales int64
 }
 
 func (m memKernel) FixedBytes() kernel.MemoryBreakdown {
-	return kernel.MemoryBreakdown{Weights: m.weights}
+	return kernel.MemoryBreakdown{Weights: m.weights, DrafterWeights: m.drafter, BlockScales: m.scales}
 }
 func (m memKernel) SequenceVariableBytes(tokens int) int64 { return m.perToken * int64(tokens) }
 
@@ -267,5 +267,43 @@ func TestPoolPlanSizesThePoolFromTheMemoryTheWeightsLeave(t *testing.T) {
 	if rt.MaxTotalNumTokens != whole.MaxTotalNumTokens || rt.ReqPoolSize != 2 || rt.MaxRunningRequests != 2 {
 		t.Errorf("8 attention groups: %d tokens and %d requests per group, want %d tokens and 2 (16 over 8)",
 			rt.MaxTotalNumTokens, rt.ReqPoolSize, whole.MaxTotalNumTokens)
+	}
+}
+
+// GIVEN a target of 40 GiB with a drafter of 4 GiB, on a device whose pools may use 90% of 80 GiB
+// WHEN the pools are sized by a release that loads both first, and by one that sizes them before the drafter loads
+// THEN the first takes both out of the budget and the second the target alone
+func TestPoolsSizedBeforeTheDrafterLeaveItOutOfTheBudget(t *testing.T) {
+	const gib = int64(1 << 30)
+	k := memKernel{weights: 44 * gib, drafter: 4 * gib, perToken: 1 << 20}
+	for before, want := range map[bool]int{false: 28 << 10, true: 32 << 10} {
+		rt, err := PoolPlan(k, PoolInput{PreModelLoadGiB: 80, MemFractionStatic: 0.9, PageSize: 1, ContextLen: 8192, AttnDPSize: 1, SizedBeforeDraft: before})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rt.MaxTotalNumTokens != want {
+			t.Errorf("sized before the drafter %v: %d tokens, want %d", before, rt.MaxTotalNumTokens, want)
+		}
+	}
+}
+
+// GIVEN 45 GiB of NVFP4 weights, a ninth of them block scales, and a sparse attention's index keys beside a 1 MiB row
+// WHEN the pools are sized by a release that frees the scales it loaded, and by one that keeps them
+// THEN the second has 5 GiB less to fill, and either fills it with rows and keys together
+func TestPoolsPayForTheScalesAReleaseKeepsTwiceAndForIndexKeys(t *testing.T) {
+	const gib = int64(1 << 30)
+	k := memKernel{weights: 45 * gib, scales: 5 * gib, perToken: 1 << 20}
+	for _, c := range []struct {
+		twice bool
+		index int64
+		want  int
+	}{{false, 0, 27 << 10}, {true, 0, 22 << 10}, {true, 1 << 20, 11 << 10}} {
+		rt, err := PoolPlan(k, PoolInput{PreModelLoadGiB: 80, MemFractionStatic: 0.9, PageSize: 1, ContextLen: 8192, AttnDPSize: 1, TwoBlockScales: c.twice, IndexCellBytes: c.index})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rt.MaxTotalNumTokens != c.want {
+			t.Errorf("scales twice %v, %d index bytes: %d tokens, want %d", c.twice, c.index, rt.MaxTotalNumTokens, c.want)
+		}
 	}
 }

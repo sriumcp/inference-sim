@@ -290,11 +290,18 @@ type PoolInput struct {
 	// CellBytes is the whole pool's bytes per token, the drafter's rows included, where the engine sizes the pool by a
 	// layout the kernel does not hold. Zero uses the two above.
 	CellBytes int64
+	// IndexCellBytes is what a sparse attention's index keys add to CellBytes unset, which the kernel does not count.
+	IndexCellBytes int64
 	// Mamba is a hybrid model whose states live in the radix cache; nil is any other model.
 	Mamba *MambaPoolInput
 	// SWA is a hybrid sliding-window model, whose pools HybridSWAPoolConfigurator splits between its full
 	// and its sliding-window layers; nil is any other model.
 	SWA *cache.HybridSWA
+	// SizedBeforeDraft is a release that sizes the pools once the target is loaded and loads the drafter after, into the memory
+	// mem_fraction_static leaves out (config.Release.SizesPoolsBeforeDraft).
+	SizedBeforeDraft bool
+	// TwoBlockScales is a release that keeps NVFP4's block scales twice (config.Release.TwoBlockScales).
+	TwoBlockScales bool
 }
 
 // MambaPoolInput is what sizes the state pool of a hybrid model (_handle_max_mamba_cache,
@@ -331,7 +338,15 @@ type MambaPoolInput struct {
 func PoolPlan(k kernel.Kernel, in PoolInput) (Runtime, error) {
 	in.AttnDPSize = max(in.AttnDPSize, 1)
 	const gib = float64(1 << 30)
-	weights := float64(k.FixedBytes().Weights) / gib
+	fixed := k.FixedBytes()
+	loaded := fixed.Weights
+	if in.SizedBeforeDraft {
+		loaded -= fixed.DrafterWeights
+	}
+	if in.TwoBlockScales {
+		loaded += fixed.BlockScales
+	}
+	weights := float64(loaded) / gib
 	budget, err := cache.KVBudgetBytes(cache.Profile{AvailableGiB: in.PreModelLoadGiB - weights,
 		PreModelLoadGiB: in.PreModelLoadGiB, MemFractionStatic: in.MemFractionStatic})
 	if err != nil {
@@ -341,7 +356,7 @@ func PoolPlan(k kernel.Kernel, in PoolInput) (Runtime, error) {
 	// at the target width (model_executor/pool_configurator.py:314-378,912-919@c4af57ff).
 	cell := cmp.Or(in.CellBytes, in.EagleFullCellBytes)
 	if cell == 0 {
-		cell = KVCellBytes(k) + in.DraftCellDelta
+		cell = KVCellBytes(k) + in.DraftCellDelta + in.IndexCellBytes
 	}
 	if m := in.Mamba; m != nil {
 		if in.SWA != nil {

@@ -31,8 +31,9 @@ func TestLatentPrefillGraphsFollowTheRelease(t *testing.T) {
 }
 
 // GIVEN a server that does not say whether its prefills are captured
-// WHEN it is resolved as v0.5.9, as v0.5.10 with and without a drafter, and as v0.5.12
-// THEN only the releases that capture by default do, and a stated backend always stands
+// WHEN it is resolved as v0.5.9, as v0.5.10 with and without a drafter, as the last release whose graphs hold no
+// hidden states and the first whose do, and as the pin
+// THEN only the releases that capture that prefill by default do, and a stated backend always stands
 func TestPrefillGraphsAreOffByDefaultInEarlyReleases(t *testing.T) {
 	draft := map[string]any{"speculative_algorithm": "EAGLE", "speculative_num_steps": 2, "speculative_eagle_topk": 1, "speculative_num_draft_tokens": 3}
 	stated := map[string]any{"cuda_graph_backend_prefill": "breakable"}
@@ -43,6 +44,7 @@ func TestPrefillGraphsAreOffByDefaultInEarlyReleases(t *testing.T) {
 	}{
 		{"v0.5.5", nil, false}, {"v0.5.9", nil, false}, {"v0.5.9", stated, true},
 		{"v0.5.10", nil, true}, {"v0.5.10", draft, false}, {"v0.5.12", nil, true}, {"", nil, true},
+		{"v0.5.12", draft, false}, {"v0.5.14", draft, false}, {"v0.5.15", draft, true}, {"", draft, true},
 	} {
 		in := caseInput(t, "dsv3-h200-tp8-fa3-explicit", c.more, func(*Chip, *ModelFacts) {})
 		rel, err := ReleaseOf(c.release)

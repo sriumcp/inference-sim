@@ -50,7 +50,8 @@ type Release struct {
 	SplitDecodeConv bool
 	// NoPrefillGraph: a launch that does not ask for prefill graphs has none (enable_piecewise_cuda_graph is False,
 	// server_args.py:604@v0.5.9); NoDraftPrefillGraph: nor has one that speculates (_handle_piecewise_cuda_graph's rule 2,
-	// :1088@v0.5.10, gone from v0.5.11).
+	// :1088@v0.5.10). v0.5.11 drops the rule and captures the graphs, but with no hidden states, and an EAGLE prefill asks for
+	// them all, so none runs (PiecewiseCudaGraphRunner.can_run); v0.5.15's breakable graphs hold them.
 	NoPrefillGraph, NoDraftPrefillGraph bool
 	// MLAPrefillGraph is the most tokens a latent-attention model's prefill graphs capture where no argument says so: 2,048
 	// to v0.5.22 (server_args.py:1514-1521@v0.5.12, arg_groups/memory_hook.py:240@v0.5.22), 8,192 from v0.5.23 (:238). A
@@ -159,6 +160,17 @@ type Release struct {
 	// (kernels/ops/communication/muse_spark_all_gather_norm_residual.py).
 	MuseNormsApart bool
 
+	// SizesPoolsBeforeDraft: the target's worker sizes and allocates the cache as it starts, before the drafter's weights load
+	// (Scheduler.init_model_worker, ModelRunner.initialize@v0.5.13); v0.5.14 loads both first (init_memory_pools).
+	SizesPoolsBeforeDraft bool
+	// TwoBlockScales: NVFP4's block scales stay on the GPU twice, as loaded and as the kernels read them (weight_scale and
+	// weight_scale_interleaved, w13_weight_scale and w13_blockscale_swizzled, layers/quantization/modelopt_quant.py@v0.5.11);
+	// v0.5.12 frees the first (#25107).
+	TwoBlockScales bool
+	// IndexKeysEverywhere: DeepSeek's sparse attention keeps index keys for every layer, those that read an earlier layer's choice
+	// of rows (index_topk_pattern) included; v0.5.18 gives such a layer none (_should_elide_dsa_index_k, #30531).
+	IndexKeysEverywhere bool
+
 	// AllReduceBuild names the custom all-reduce of a release that runs another than the pin's (kernels/dispatch
 	// customAR): the wheel's to v0.5.11, then the JIT one with the thresholds of v0.5.12 and of v0.5.16.
 	AllReduceBuild string
@@ -228,13 +240,14 @@ var changes = []change{
 	{"", "v0.5.9", func(r *Release) {
 		r.SplitDeltaNet, r.IndexedStateCommit, r.NoGemmaFusion, r.NoPrefillGraph = true, true, true, true
 	}, "", ""},
-	{"", "v0.5.10", func(r *Release) { r.RoutesApart, r.NoDraftPrefillGraph = true, true }, "", ""},
+	{"", "v0.5.10", func(r *Release) { r.RoutesApart = true }, "", ""},
 	{"v0.5.10", "v0.5.12", func(r *Release) { r.NoWholeGLMPrefill = true }, "", ""},
 	{"", "v0.5.11", func(r *Release) {
 		r.WideDeepGEMM, r.SplitIndexScale, r.TritonDraftExperts, r.ApartDeepSeekV4 = true, true, true, true
 		r.AllReduceBuild, r.FlashInferLinears, r.SerialFP4Quantizer = AllReduceWheel, "cutlass", true
 	}, "", ""},
 	{"v0.5.11", "v0.5.13", func(r *Release) { r.PadsAllHeads = true }, "", ""},
+	{"", "v0.5.11", func(r *Release) { r.TwoBlockScales = true }, "", ""},
 	{"", "v0.5.12", func(r *Release) {
 		r.SerialDraftWorker, r.AwaitsVerify, r.NoBlackwellFlashInferVerify = true, true, true
 		r.LengthsOnGPU = nil
@@ -243,9 +256,12 @@ var changes = []change{
 	{"v0.5.12", "v0.5.15", func(r *Release) { r.AllReduceBuild, r.FlashInferLinears = AllReduceV12, "0.6.12" }, "", ""},
 	{"", "v0.5.13", func(r *Release) {
 		r.UncapturedDraftExtend, r.CopiesExpertScales, r.CastsRoutingBias, r.SerialTriton = true, true, true, true
+		r.SizesPoolsBeforeDraft = true
 	}, "", ""},
 	{"v0.5.13", "v0.5.13", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla"} }, "", ""},
-	{"", "v0.5.14", func(r *Release) { r.SplitQueryKeyNorm, r.OneCTATopK, r.OneShapeFewRows = true, true, true }, "", ""},
+	{"", "v0.5.14", func(r *Release) {
+		r.SplitQueryKeyNorm, r.OneCTATopK, r.OneShapeFewRows, r.NoDraftPrefillGraph = true, true, true, true
+	}, "", ""},
 	{"v0.5.14", "v0.5.14", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha"} }, "", ""},
 	{"", "v0.5.15", func(r *Release) { r.NoFlashInferPrefill, r.SerialQuantizer = true, true }, "", ""},
 	{"", "v0.5.16", func(r *Release) { r.SerialLatentDecode = true }, "", ""},
@@ -259,6 +275,7 @@ var changes = []change{
 	{"v0.5.17", "v0.5.17", func(r *Release) { r.FlashInferLinears = "0.6.15" }, "", ""},
 	{"", "v0.5.17", func(r *Release) { r.SlowMaskedVerify = true }, "", "20260812"},
 	{"", "v0.5.17", func(r *Release) { r.AddsSharedApart = true }, "", "20260805"},
+	{"", "v0.5.17", func(r *Release) { r.IndexKeysEverywhere = true }, "", "20260817"},
 	{"v0.5.18", "v0.5.20", func(r *Release) { r.AddsSharedAtAnySize = true }, "20260805", ""},
 	{"", "v0.5.18", func(r *Release) { r.SplitDecodeConv, r.NoHopperFlashInferPrefill = true, true }, "", ""},
 	{"", "v0.5.18", func(r *Release) { r.OneCTAPrefillTopK = true }, "", "20260821"},

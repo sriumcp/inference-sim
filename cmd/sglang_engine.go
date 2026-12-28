@@ -164,7 +164,7 @@ func (h sglangHost) Open(s engine.Spec) (sglangengine.Pool, error) {
 		Kernel: priced, Composed: priced != kernel.Kernel(k), Chip: chip, Model: facts, Args: args,
 		PreModelLoadGiB: preLoad,
 		ContextLen:      ctx, VocabSize: in.Model.Global.VocabSize, Graph: &graph, Drafter: low.Drafter,
-		HostTier: hostTier,
+		HostTier: hostTier, Release: release,
 		// The catalog carries no tokenizer. The simulator assigns each request its output and ends
 		// it at the script's end (engine.Request.Output), so the end-of-sequence id is one no script
 		// holds: the first id past the vocabulary.

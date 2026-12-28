@@ -176,6 +176,12 @@ type MemoryBreakdown struct {
 	// (plan.PoolPlan.Buffers, SUB-14): memory it allocates before the budget's profiling, so it
 	// comes out of the KV budget. Zero when the plan states none.
 	EngineBuffers int64
+	// DrafterWeights is the part of Weights a drafter holds, for an engine that sizes its cache before the drafter loads. It
+	// is counted in Weights, and so not again in Total.
+	DrafterWeights int64
+	// BlockScales is the part of Weights that scales the target's NVFP4 blocks, for an engine that holds it twice. It is counted
+	// in Weights, and so not again in Total.
+	BlockScales int64
 }
 
 // Total returns the sum. Callers that only need a feasibility answer use it; the

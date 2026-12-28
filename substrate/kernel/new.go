@@ -2460,6 +2460,8 @@ func (k *Kernel) computeFixedBytes(g *model.Graph) kernel.MemoryBreakdown {
 	eplb := k.eplbRedundantBytes(k.plan.Layers)
 	return kernel.MemoryBreakdown{
 		Weights:        int64(weights - eplb),
+		DrafterWeights: int64(k.draftResidentBytes()),
+		BlockScales:    int64(k.blockScaleBytes()),
 		ActivationPeak: int64(k.activationBytes(g, true)),
 		CUDAGraph:      k.captureBytes,
 		EPLBRedundant:  int64(eplb),
@@ -2844,6 +2846,28 @@ func (k *Kernel) residentBytes(l price.PlannedLayer) float64 {
 			table *= k.expertRowShare()
 		}
 		b += table
+	}
+	return b
+}
+
+// blockScaleBytes is the part of a rank's own target weights that scales NVFP4's blocks: one byte for the 16 four-bit elements
+// of a block, a ninth of what the weight stores.
+func (k *Kernel) blockScaleBytes() float64 {
+	const share = 1. / 9
+	var b float64
+	for _, l := range append(append([]price.PlannedLayer{}, k.plan.Layers...), k.plan.Head) {
+		scaled := price.PlannedLayer{}
+		if l.RoutedFormat.DType == model.DTypeNVFP4 {
+			scaled = l // its geometry; what is not an expert goes below
+		}
+		scaled.DenseGEMMs, scaled.Gathers, scaled.SharedExpertWeightBytes = nil, nil, 0
+		scaled.ExpertBiasShardedBytesPerExpert, scaled.ExpertBiasReplicatedBytesPerExpert = 0, 0
+		for _, g := range l.DenseGEMMs {
+			if g.Format.DType == model.DTypeNVFP4 {
+				scaled.DenseGEMMs = append(scaled.DenseGEMMs, g)
+			}
+		}
+		b += float64(max(l.Count, 1)) * k.residentBytes(scaled) * share
 	}
 	return b
 }

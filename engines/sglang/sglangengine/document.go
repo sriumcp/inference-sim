@@ -54,6 +54,8 @@ type Pool struct {
 	// the max over its streams and host channels), as the layered pricing core states it
 	// (DESIGN_R4 §2 composer; EXPERIMENTAL), rather than today's NoOverlap edge.
 	Composed bool
+	// Release is what the release the pool's engine block names runs where the pin runs something else.
+	Release config.Release
 }
 
 // HostTier is a deployment's host KV tier: the catalog device whose rates price a copy, the bytes of
@@ -180,7 +182,7 @@ func resolveFromPool(pool Pool, s engine.Spec) (resolution, error) {
 	}
 	in := sglang.PoolInput{PreModelLoadGiB: pool.PreModelLoadGiB, MemFractionStatic: *a.MemFractionStatic,
 		PageSize: sa.PageSize, MaxTotalTokens: a.MaxTotalTokens, MaxRunningRequests: a.MaxRunningRequests,
-		ContextLen: pool.ContextLen, AttnDPSize: max(a.AttnDpSize, 1)}
+		ContextLen: pool.ContextLen, AttnDPSize: max(a.AttnDpSize, 1), SizedBeforeDraft: pool.Release.SizesPoolsBeforeDraft, TwoBlockScales: pool.Release.TwoBlockScales}
 	// A hybrid model holds a state slot per running request whether or not its radix cache keeps the
 	// states of cached prefixes: with the radix cache disabled the pool is still allocated, one slot per
 	// running request (MambaRatio is 1; kv_cache_configurator.py:3119-3229@297e54fd). The pool is
@@ -232,6 +234,9 @@ func resolveFromPool(pool Pool, s engine.Spec) (resolution, error) {
 			}
 			in.CellBytes += drafts
 		}
+	}
+	if pool.Graph != nil {
+		in.IndexCellBytes = lower.DSAIndexCellBytes(pool.Graph, pool.Release, sa.SpeculativeNumDraftTokens > 0)
 	}
 	if pool.Graph != nil && !a.DisableHybridSwaMemory {
 		if in.SWA, err = hybridSWA(&a, sa, pool.Graph); err != nil {
