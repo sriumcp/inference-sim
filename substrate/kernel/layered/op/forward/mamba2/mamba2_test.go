@@ -10,6 +10,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	mm2 "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mamba2"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
@@ -243,7 +244,8 @@ func TestVerifiesRunTheUpdatesOverEveryRowFromTheCountAlone(t *testing.T) {
 
 // GIVEN n verifies of w rows WHEN they are listed (w rows on a finished prompt), stated by width totals,
 // or split between the two THEN the core and the commit lower the same problems (metamorphic); a listed
-// row still prefilling, or of another width, beside them is refused; and the commit scatters every
+// row still prefilling, or of another width, beside them is refused on SGLang, which schedules no such step;
+// and the commit scatters every
 // verifying request's state and window over every Mamba layer, nothing on a step with no verify.
 func TestListedVerifiesPriceAsTotalsAndTheCommitScattersEachRequest(t *testing.T) {
 	cm := plan.LoweredLayer{Role: plan.RoleMamba2Commit, Primitive: plan.PrimRecurrentUpdate,
@@ -283,8 +285,9 @@ func TestListedVerifiesPriceAsTotalsAndTheCommitScattersEachRequest(t *testing.T
 					}
 				}
 				for _, other := range []kernel.ReqShape{{Scheduled: 300, Computed: 100, PromptLen: 8192}, {Scheduled: w + 1, Computed: 8192, PromptLen: 8192}} {
-					if _, err := core(o, l, &op.Shape{Prefill: append(append([]kernel.ReqShape(nil), listed...), other)}, nil); err == nil {
-						t.Fatalf("%s: verifies beside %+v were priced", lib, other)
+					_, err := core(o, l, &op.Shape{Prefill: append(append([]kernel.ReqShape(nil), listed...), other)}, nil)
+					if refused := err != nil; refused != (lib == LibrarySGLang) {
+						t.Fatalf("%s: verifies beside %+v refused: %v", lib, other, err)
 					}
 				}
 			}
@@ -385,4 +388,94 @@ func TestARecordFoldsMoreOftenTheWiderTheVerify(t *testing.T) {
 	if last != n {
 		t.Errorf("two verifies of 9 rows overflow the record, yet %d of %d fold", last, n)
 	}
+}
+
+// GIVEN verifies, plain decodes and prompts scheduled in one step on vLLM's layout
+// WHEN the core lowers it
+// THEN it runs exactly the verifies' two launches and the prompts' own (metamorphic: a step of each alone), the decodes one row
+// more each of the two; the launches are captured in a full graph and in no other step; and the step's key tells it from every
+// step that lowers otherwise.
+func TestVLLMRunsVerifiesBesidePrompts(t *testing.T) {
+	o, l := lowerer(t, LibraryVLLM)
+	r := rand.New(rand.NewSource(3))
+	type seen struct {
+		ps []op.Problem
+		s  op.Shape
+	}
+	keys := map[op.ContextKey]seen{}
+	for range 300 {
+		var ver, dec kernel.DecodeTotals
+		w := 2 + r.Intn(5)
+		for range 1 + r.Intn(4) {
+			ver.AddRows(8192, w, nil)
+		}
+		for range r.Intn(3) {
+			dec.Add(9000, nil)
+		}
+		var prompts []kernel.ReqShape
+		for range 1 + r.Intn(3) {
+			prompts = append(prompts, kernel.ReqShape{Scheduled: 2 + r.Intn(900), Computed: 128 * r.Intn(3), PromptLen: 8192})
+		}
+		mixed := op.Shape{Verifies: ver, Decodes: dec, Prefill: prompts, Counts: op.Counts{Launch: plan.LaunchPiecewise}}
+		ps := lower(t, o, l, &mixed)
+		joined := ver
+		for range dec.Count {
+			joined.AddRows(8192, w, nil)
+		}
+		want := append(lower(t, o, l, &op.Shape{Verifies: joined}), lower(t, o, l, &op.Shape{Prefill: prompts})...)
+		if !reflect.DeepEqual(ps, want) {
+			t.Fatalf("%d verifies of %d, %d decodes, prompts %+v: %+v, want %+v", ver.Count, w, dec.Count, prompts, ps, want)
+		}
+		k, ok := key(o, l, &mixed)
+		if p, dup := keys[k]; !ok || dup && !reflect.DeepEqual(p.ps, ps) {
+			t.Fatalf("steps %+v and %+v share the key %v", p.s, mixed, k)
+		}
+		keys[k] = seen{ps, mixed}
+	}
+	full := op.Shape{Counts: op.Counts{Tokens: 6, Padded: 6, Requests: 1, Launch: plan.LaunchGraph}}
+	full.Verifies.AddRows(8192, 6, nil)
+	for _, p := range lower(t, o, l, &full) {
+		if p.Desc.Shape.Flags&motifs.FlagGraph == 0 {
+			t.Errorf("a full graph launched %+v on its own", p.Desc)
+		}
+	}
+}
+
+// GIVEN a prompt under prefix caching on vLLM's layout, its mamba block a multiple of the scan's chunk or not
+// WHEN the chunk that ends it is lowered, and one that does not
+// THEN the ending chunk keeps the state at the last block boundary below the prompt's end: three launches more, which move that
+// state and window and every prompt's final state twice, and one scan chunk more where the boundary is none of the scan's; the
+// other chunk, and every chunk with no prefix caching, runs as before.
+func TestVLLMKeepsTheStateAtTheLastReusableBlock(t *testing.T) {
+	o, l := lowerer(t, LibraryVLLM)
+	const state, window, L = 16 * 64 * 128, (16*64 + 2*128) * 3, 128
+	for _, c := range []struct{ scheduled, computed, prompt, block, extra int }{
+		{8192, 0, 8192, 128, 0}, {8193, 0, 8193, 128, 0}, {4096, 4096, 8192, 64, 1}, {200, 0, 200, 192, 1}, {4096, 0, 8192, 64, -1}, {60, 0, 60, 64, -1},
+	} {
+		s := &op.Shape{Prefill: []kernel.ReqShape{{Scheduled: c.scheduled, Computed: c.computed, PromptLen: c.prompt}, {Scheduled: 40, PromptLen: 100}}}
+		l.Shape.Experts = 0
+		off := lower(t, o, l, s)
+		l.Shape.Experts = c.block
+		on := lower(t, o, l, s)
+		if c.extra < 0 {
+			if !reflect.DeepEqual(on, off) {
+				t.Errorf("%+v keeps a state: %+v", c, on)
+			}
+			continue
+		}
+		if len(on) != len(off)+3 {
+			t.Fatalf("%+v: %d launches, %d without prefix caching", c, len(on), len(off))
+		}
+		if a, b := kernels(on)[uint32(mm2.KernelChunkScan)].Desc.Shape.M, kernels(off)[uint32(mm2.KernelChunkScan)].Desc.Shape.M; a != b+int64(c.extra) {
+			t.Errorf("%+v: %d scan chunks, %d without the checkpoint", c, a, b)
+		}
+		var moved int64
+		for _, p := range on[len(off):] {
+			moved += p.Desc.Shape.K
+		}
+		if want := int64(2*2*state*4 + state*4 + window*2); moved != want {
+			t.Errorf("%+v: %d bytes written, want %d", c, moved, want)
+		}
+	}
+	l.Shape.Experts = 0
 }

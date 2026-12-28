@@ -2,7 +2,10 @@
 
 package forward
 
-import "github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
+import (
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
+)
 
 // VerifiesOf counts the step's verifies: those stated by width totals and the listed requests verifying
 // (more than one row on a finished, stated prompt, which only a speculative verify schedules), all of one width
@@ -12,8 +15,9 @@ func VerifiesOf(s *op.Shape) (n, w int64, listed int) {
 	if n == 0 {
 		w = 0
 	}
-	for _, r := range s.Prefill {
-		if r.Scheduled <= 1 || r.PromptLen <= 0 || r.Computed < r.PromptLen || r.CachedTokens != 0 || r.TailRows != 0 {
+	for i := range s.Prefill {
+		r := &s.Prefill[i]
+		if !IsVerify(r) {
 			continue
 		}
 		if w == 0 {
@@ -25,6 +29,11 @@ func VerifiesOf(s *op.Shape) (n, w int64, listed int) {
 		}
 	}
 	return n, w, listed
+}
+
+// IsVerify is whether the listed request r verifies drafts.
+func IsVerify(r *kernel.ReqShape) bool {
+	return r.Scheduled > 1 && r.PromptLen > 0 && r.Computed >= r.PromptLen && r.CachedTokens == 0 && r.TailRows == 0
 }
 
 // ReplayRing is the committed and drafted rows SGLang's record of a request holds under --enable-linear-replayssm-spec
