@@ -22,7 +22,7 @@ var _ engine.RankObserver = (*DPGroup)(nil)
 func (g *DPGroup) twin(p Pricer) (engine.Engine, error) {
 	r0 := g.ranks[0]
 	cfg := r0.cfg
-	cfg.EnableKVEvents = false
+	cfg.EnableKVEvents, cfg.PrefillDecodeInterval = false, g.interval
 	t, err := NewDP(cfg, len(g.ranks), g.method, p, r0.list)
 	if err != nil {
 		return nil, err
@@ -50,7 +50,7 @@ var (
 // cap of a rank can bind its busiest share (the scheduler's own test, on the rank with the most clients).
 // The ranks are reported at their mean share, and the group's totals are their sums.
 func (g *DPGroup) ClosedFormSummary(l engine.ClosedLoad) (engine.ScheduleSummary, bool) {
-	if l.Validate() != nil {
+	if l.Validate() != nil || g.interval > 1 {
 		return engine.ScheduleSummary{}, false
 	}
 	peak, maxPrompt := 0, 0
@@ -115,6 +115,8 @@ func (g *DPGroup) RankTwin(l engine.ClosedLoad) (engine.Engine, int, error) {
 		return nil, 0, l.Validate()
 	case l.Clients%n != 0:
 		return nil, 0, fmt.Errorf("sglang: %d clients do not divide over %d ranks", l.Clients, n)
+	case g.interval > 0:
+		return nil, 0, fmt.Errorf("sglang: a prefill-decode interval counts the iterations of the group")
 	case !allEqual(l.PromptTokens) || !allEqual(l.OutputTokens):
 		return nil, 0, fmt.Errorf("sglang: a load of several request lengths is dealt to the ranks in an order a single rank does not reproduce")
 	}

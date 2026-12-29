@@ -280,6 +280,9 @@ func (s *Scheduler) Finish(id string) {
 			end(r)
 		}
 	}
+	if s.chunkedReq != nil { // between two chunks a prefill-decode interval runs decodes, and neither batch holds it
+		end(s.chunkedReq)
+	}
 }
 
 // TakeReports returns, once, the metrics reporter's calls made since the last call, and the

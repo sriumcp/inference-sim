@@ -71,6 +71,11 @@ type DPGroup struct {
 	inflight []*dpIter
 	delayer  *sched.PrefillDelayer // nil without enable_prefill_delayer
 	nextID   engine.BatchID
+	// interval is prefill_decode_interval, the decode iterations after one in which any rank prefilled, and remaining those
+	// still to run (_should_defer_prefill and _arm_prefill_decode_interval under require_mlp_sync, scheduler.py@c4af57ff).
+	interval, remaining int
+	// apart is whether a rank with no prefill sits an iteration out while a peer prefills: under speculative decoding.
+	apart bool
 
 	// pd is the P/D state of a group whose ranks are P/D nodes (dpgroup_pd.go); nil when colocated.
 	pd *dpPD
@@ -114,6 +119,8 @@ func NewDP(cfg sched.Config, dp int, method string, pricer Pricer, list fields.F
 	delayer, cfg := sched.NewDelayer(cfg)
 	if !pd {
 		g.delayer = delayer
+		g.interval, cfg.PrefillDecodeInterval = cfg.PrefillDecodeInterval, 0
+		g.apart = cfg.SpecNumDraftTokens > 0
 	}
 	if pd {
 		g.pd = newDPPD(cfg.DisaggregationMode)
@@ -257,6 +264,9 @@ func (g *DPGroup) schedule(now engine.Time, sch func(*Engine, engine.Time) (engi
 	it := &dpIter{rank: map[int]engine.BatchID{}, batches: map[int]engine.Batch{}}
 	var out engine.Batch
 	pass := func() error {
+		if err := g.separate(now); err != nil {
+			return err
+		}
 		for i, r := range g.ranks {
 			rb, err := sch(r, now)
 			if errors.Is(err, engine.ErrNoCapacity) {
@@ -276,6 +286,9 @@ func (g *DPGroup) schedule(now engine.Time, sch func(*Engine, engine.Time) (engi
 			}
 			if rb.ID != 0 {
 				it.rank[i], it.batches[i] = rb.ID, rb
+				if r.sc.Extends() {
+					g.remaining = g.interval
+				}
 				out.Reqs = append(out.Reqs, rb.Reqs...)
 			}
 		}
@@ -283,14 +296,19 @@ func (g *DPGroup) schedule(now engine.Time, sch func(*Engine, engine.Time) (engi
 	}
 	// SGLang's idle loop runs on at once, so the passes a held prefill waits take no time while no rank has work.
 	for idle := 0; ; idle++ {
-		hold := g.holdPrefill(now) && idle <= g.delayerPasses()
+		deferred := g.remaining > 0
+		if deferred {
+			g.remaining--
+		}
+		hold := !deferred && g.holdPrefill(now) && idle <= g.delayerPasses()
 		for _, r := range g.ranks {
 			r.sc.HoldPrefill(hold)
+			r.sc.DeferPrefill(deferred)
 		}
 		if err := pass(); err != nil {
 			return engine.Batch{}, err
 		}
-		if !hold || len(it.rank) > 0 || len(g.inflight) > 0 {
+		if !hold && !deferred || len(it.rank) > 0 || len(g.inflight) > 0 {
 			break
 		}
 	}
@@ -301,6 +319,26 @@ func (g *DPGroup) schedule(now engine.Time, sch func(*Engine, engine.Time) (engi
 	it.id, out.ID = g.nextID, g.nextID
 	g.inflight = append(g.inflight, it)
 	return out, nil
+}
+
+// separate has the ranks form their prefills first where a rank without one sits the iteration out beside a peer with one.
+func (g *DPGroup) separate(now engine.Time) error {
+	if !g.apart {
+		return nil
+	}
+	prefills := false
+	for _, r := range g.ranks {
+		r.clock(now)
+		p, err := r.sc.FormPrefill()
+		if err != nil {
+			return err
+		}
+		prefills = prefills || p
+	}
+	for _, r := range g.ranks {
+		r.sc.SitOut(prefills)
+	}
+	return nil
 }
 
 // holdPrefill is the prefill delayer's answer for the coming pass, over every rank's view.

@@ -91,6 +91,7 @@ func TestDPGroupDeltaEqualsFullGroupStepByStep(t *testing.T) {
 			c := c
 			dp, method := 2+i%3, methods[i%len(methods)]
 			c.cfg.EnableOverlap = overlap
+			c.cfg.PrefillDecodeInterval = i % 2 * (1 + i%5) // half the cases, the group's own cadence
 			c.name = fmt.Sprintf("%s/dp%d/%s/overlap=%v", c.name, dp, method, overlap)
 			p, cv, f, w := runTwins(t, c, dpKit(c, dp, method))
 			total += p
@@ -158,6 +159,7 @@ func TestDPGroupDeltaEqualsFullGroupUnderSpeculation(t *testing.T) {
 			c := c
 			dp, method := 2+i%3, methods[i%len(methods)]
 			c.cfg.EnableOverlap = overlap
+			c.cfg.PrefillDecodeInterval = i % 2 * (1 + i%5) // half the cases, the group's own cadence
 			rule := engine.SteadyOutcome{Alpha: []float64{0, 0.35, 0.7, 1}[(i+map[bool]int{false: 0, true: 1}[overlap])%4]}
 			c.name = fmt.Sprintf("%s/dp%d/%s/overlap=%v/alpha=%v", c.name, dp, method, overlap, rule.Alpha)
 			kit := dpKit(c, dp, method)

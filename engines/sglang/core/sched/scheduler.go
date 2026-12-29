@@ -214,6 +214,8 @@ type Scheduler struct {
 	// prefillDecodeIntervalRemaining is _prefill_decode_interval_remaining (scheduler.py:1354@297e54fd):
 	// the rounds in which prefill is still held back.
 	prefillDecodeIntervalRemaining int
+	// group is what the ranks of a data-parallel group decide together (group.go).
+	group group
 	// prefillHeld is the prefill delayer's answer for the coming iteration, and attempts the recent prefills it
 	// weighs the free seats against (scheduler.py:1591,4549-4555@c4af57ff).
 	prefillHeld bool
@@ -604,6 +606,10 @@ func (s *Scheduler) flushRecv() {
 // iterates in microseconds when idle, so a request waiting for a poll is received within N such
 // iterations, which the port takes as at once (the iteration that finds nothing to run flushes).
 func (s *Scheduler) nextBatch() *Batch {
+	if f := s.group.formed; f != nil { // the poll and the prefill were FormPrefill's
+		s.group.formed = nil
+		return s.chooseBatch(f.prefill, f.running)
+	}
 	s.recvRequests()
 	return s.batchAfterPoll()
 }
@@ -639,7 +645,10 @@ func (s *Scheduler) isFullyIdle() bool {
 }
 
 // getNextBatchToRun is get_next_batch_to_run (:3894-4050).
-func (s *Scheduler) getNextBatchToRun() *Batch {
+func (s *Scheduler) getNextBatchToRun() *Batch { return s.chooseBatch(s.formPrefill()) }
+
+// formPrefill is getNextBatchToRun up to the new batch, and the running batch beside it.
+func (s *Scheduler) formPrefill() (prefill, beside *Batch) {
 	s.checkHicacheEvents()
 	running, last := s.running, s.last
 	exclude := map[*Req]bool{}
@@ -681,12 +690,17 @@ func (s *Scheduler) getNextBatchToRun() *Batch {
 	if !s.shouldDeferPrefill(running) {
 		newBatch, running = s.getNewBatchPrefill(running)
 	}
+	return newBatch, running
+}
+
+// chooseBatch is the rest of getNextBatchToRun: the prefill, or else the decode.
+func (s *Scheduler) chooseBatch(newBatch, running *Batch) *Batch {
 	s.running = running
 	var ret *Batch
 	if newBatch != nil {
 		// Run prefill first if possible.
 		ret = newBatch
-	} else if !running.IsEmpty() {
+	} else if !running.IsEmpty() && !s.group.idle {
 		if d := s.updateRunningBatch(running); d != nil && !d.IsEmpty() {
 			ret = d
 		}
@@ -697,9 +711,12 @@ func (s *Scheduler) getNextBatchToRun() *Batch {
 
 // shouldDeferPrefill is _should_defer_prefill (scheduler.py:1506-1524@c4af57ff). A running batch
 // below the minimum size admits prefill every round so that it can grow. With nothing decoding
-// there is no decode to protect, and waiting would only idle the GPU between chunks (data
-// parallel attention, which keeps the synchronized cadence, is refused by cfg).
+// there is no decode to protect, and waiting would only idle the GPU between chunks. Under data
+// parallel attention, which keeps one cadence for its ranks, the group counts it (DeferPrefill).
 func (s *Scheduler) shouldDeferPrefill(running *Batch) bool {
+	if s.group.deferred {
+		return true
+	}
 	if s.prefillDecodeIntervalRemaining == 0 {
 		return false
 	}
@@ -712,7 +729,7 @@ func (s *Scheduler) shouldDeferPrefill(running *Batch) bool {
 }
 
 // armPrefillDecodeInterval is _arm_prefill_decode_interval (scheduler.py:1413-1426@297e54fd),
-// without the data-parallel-attention branch that cfg refuses.
+// without the data-parallel-attention branch, which is the group's.
 func (s *Scheduler) armPrefillDecodeInterval(b *Batch) {
 	if s.cfg.PrefillDecodeInterval == 0 || b == nil {
 		return

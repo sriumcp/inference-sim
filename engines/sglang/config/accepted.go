@@ -38,10 +38,11 @@ var acceptedFields = map[string][]any{
 	// DeepSeek-V4's settings, each under the conditions deepseek_v4_settings.go states.
 	"disable_shared_experts_fusion":  {true, false},
 	"deepep_config":                  nil,
+	"enable_w4a4_mxfp4_megamoe":      {true, false},
 	"load_snapshot_publish_interval": {1},
 	"enable_deepseek_v4_fp4_indexer": {true, false},
 	// The decode steps between two prefills while requests are decoding (core/sched shouldDeferPrefill). Under attention
-	// data parallelism the group keeps one cadence, which checkAccepted refuses.
+	// data parallelism the group keeps one cadence (core/sglang dpgroup.go).
 	"prefill_decode_interval":        nil,
 	"prefill_decode_interval_min_bs": nil,
 	"chunked_prefill_size":           nil,
@@ -394,11 +395,12 @@ func checkAccepted(args *ServerArgs, in Input) error {
 			Reason: "Resolve models speculative decoding with speculative_num_steps, speculative_eagle_topk and speculative_num_draft_tokens all stated",
 			Issue:  issueRest}
 	}
-	// The group of an attention data-parallel pool defers prefills together (_should_defer_prefill's require_mlp_sync,
-	// managers/scheduler.py:1506-1524@c4af57ff), which its lockstep schedulers do not.
-	if n := args.PrefillDecodeInterval; n != nil && *n > 0 && args.AttnDpSize > 1 {
+	// A rank of a data-parallel group below prefill_decode_interval_min_bs leaves the group's cadence and joins the prefill
+	// delayer for its peers (_negotiate_prefill_delayer_while_deferring, managers/scheduler.py@c4af57ff), and a P/D node's
+	// ranks run loops of their own: neither is the group's one count (core/sglang dpgroup.go).
+	if n := args.PrefillDecodeInterval; n != nil && *n > 0 && args.AttnDpSize > 1 && (args.PrefillDecodeIntervalMinBs > 0 || args.DisaggregationMode != "null") {
 		return &NotModelled{Name: "prefill_decode_interval", Value: *n,
-			Reason: "Resolve models a prefill-decode interval without attention data parallelism only", Issue: refusalIssue("prefill_decode_interval", *n)}
+			Reason: "Resolve models a prefill-decode interval under attention data parallelism on a colocated pool with no least batch size only", Issue: refusalIssue("prefill_decode_interval", *n)}
 	}
 	// A stated ratio sizes DeepSeek-V4's window pool from it instead of from the running requests
 	// (_resolve_swa_cap_tokens, model_executor/pool_configurator.py:1500-1504@c4af57ff), and the kernel's plan
