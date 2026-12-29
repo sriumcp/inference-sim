@@ -303,9 +303,9 @@ func TestEngineDriver_OutputProcessingDelaysAResponseOnce(t *testing.T) {
 	req := &Request{ID: "r0", InputTokens: tokens(10), OutputTokens: tokens(4), ArrivalTime: 0}
 	d.InjectArrival(req)
 	d.Run()
-	// Prefill 110 us, then the first token's 5 us of output processing.
-	if req.FirstTokenTime != 115 {
-		t.Errorf("FirstTokenTime = %d, want 115", req.FirstTokenTime)
+	// Prefill 110 us, then the first token's 5 us of output processing at the server and again at the client.
+	if req.FirstTokenTime != 120 {
+		t.Errorf("FirstTokenTime = %d, want 120", req.FirstTokenTime)
 	}
 	// Three decode steps of 101 us, each emitting one token.
 	if len(req.ITL) != 3 {
@@ -316,8 +316,43 @@ func TestEngineDriver_OutputProcessingDelaysAResponseOnce(t *testing.T) {
 			t.Errorf("ITL[%d] = %d, want the step's 101", i, v)
 		}
 	}
-	if got, want := d.Metrics.RequestE2Es["r0"], float64(115+3*101); got != want {
+	if got, want := d.Metrics.RequestE2Es["r0"], float64(120+3*101); got != want {
 		t.Errorf("E2E = %v, want %v", got, want)
+	}
+}
+
+// A step's tokens are handed on one after another, by one thread at the server and one at the client, those of the
+// requests that already run first: a first token waits for each of theirs, and nothing else of the run moves.
+func TestEngineDriver_AFirstTokenWaitsForTheOthersOfItsStep(t *testing.T) {
+	run := func(perToken int64) ([]*Request, *EngineDriver) {
+		eng, err := enginetest.NewFIFO(enginetest.FIFOConfig{MaxRunning: 8, TokenBudget: 64, StepBaseUs: 100, StepPerTokenUs: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := NewEngineDriver(eng, EngineDriverConfig{Horizon: 1 << 40, OutputTokenProcessingTime: perToken})
+		var reqs []*Request
+		for i, at := range []int64{0, 0, 0, 150} {
+			r := &Request{ID: string(rune('a' + i)), InputTokens: tokens(10), OutputTokens: tokens(6), ArrivalTime: at}
+			reqs = append(reqs, r)
+			d.InjectArrival(r)
+		}
+		d.Run()
+		return reqs, d
+	}
+	free, fd := run(0)
+	reqs, d := run(5)
+	// The three that start together are first, second and third of their step; the late one is behind all three.
+	for i, nth := range []int64{1, 2, 3, 4} {
+		if got, want := reqs[i].FirstTokenTime-free[i].FirstTokenTime, 2*5*nth; got != want {
+			t.Errorf("%s: the first token waits %d us to be handed on, want %d", reqs[i].ID, got, want)
+		}
+		if !reflect.DeepEqual(reqs[i].ITL, free[i].ITL) {
+			t.Errorf("%s: gaps %v, want %v", reqs[i].ID, reqs[i].ITL, free[i].ITL)
+		}
+		// By its last token a request is no longer behind the others.
+		if got, want := d.Metrics.RequestE2Es[reqs[i].ID]-fd.Metrics.RequestE2Es[reqs[i].ID], float64(2*5); got != want {
+			t.Errorf("%s: E2E grows by %v us, want %v", reqs[i].ID, got, want)
+		}
 	}
 }
 

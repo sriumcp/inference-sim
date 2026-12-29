@@ -48,8 +48,9 @@ type EngineDriverConfig struct {
 	// includes, as the compatibility engine's report does.
 	PostDecodeFixedOverhead int64
 	// OutputTokenProcessingTime is the host's per-emitted-token work in µs (detokenization and
-	// streaming), which delays the client's view of every token alike: the first token's latency
-	// holds it, and no gap between tokens does.
+	// streaming). One thread of the server and one of the client hand a step's tokens on one after
+	// another (handedOnAt), so a first token waits for those of the requests the step also ran.
+	// No gap between tokens holds it.
 	OutputTokenProcessingTime int64
 	// QueueingTime is the host work before a request reaches the engine (tokenization and
 	// prompt preprocessing), in µs; nil means none.
@@ -276,7 +277,9 @@ type EngineDriver struct {
 }
 
 type driverReq struct {
-	req *Request
+	// behind is how long the request's first token waited for the other tokens of its step to be handed on.
+	behind int64
+	req    *Request
 	// timeout is the request's pending client-deadline event, nil without one (dropReq).
 	timeout *driverTimeoutEvent
 	// prefillLen is the runner's prefill_len for the request, its prompt plus the outputs before
@@ -1670,7 +1673,6 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 		}
 		d.kvEventSink(end, events)
 	}
-	tokenAt := end + d.cfg.OutputTokenProcessingTime
 	d.endLog = append(d.endLog, end)
 	cur := len(d.endLog) - 1
 	if seq >= 0 {
@@ -1692,6 +1694,7 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 		}
 		sort.Strings(ids)
 	}
+	handed := d.streamedBeside(b, res)
 	for _, id := range ids {
 		r := d.reqs[id]
 		if r == nil {
@@ -1709,7 +1712,9 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 			// prefills again here, and that prefill's token is its first, as the compatibility
 			// engine stamps it.
 			r.resumed = false
-			r.req.FirstTokenTime = tokenAt - r.req.ArrivalTime
+			handed++
+			r.behind = d.handedOnAt(end, handed) - d.handedOnAt(end, 1)
+			r.req.FirstTokenTime = d.handedOnAt(end, handed) - r.req.ArrivalTime
 			r.req.TTFTSet = true
 			d.Metrics.RequestTTFTs[id] = float64(r.req.FirstTokenTime)
 			if d.OnFirstToken != nil {
@@ -1735,8 +1740,8 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 		} else if n > 0 {
 			d.flushRun(r)
 			// A step emitting n tokens is one ITL entry: the step's advance since the request's last
-			// emitting step. The output processor works beside the engine, so it hands on every
-			// token the same time after its step: that time is in TTFT, and in no gap between tokens.
+			// emitting step. The output processor works beside the engine, so it hands on a request's
+			// tokens the same time after each step: that time is in TTFT, and in no gap between tokens.
 			gap := end - r.lastEnd
 			if d.cfg.ResumeGapFromLastToken && r.resumed {
 				// A resumed prefill's sampled token: its gap runs from the last token emitted
@@ -1745,7 +1750,7 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 				for _, v := range r.req.ITL {
 					last += v
 				}
-				gap = max(end+d.cfg.OutputTokenProcessingTime-last, 0)
+				gap = max(d.handedOnAt(end, 1)-(last-r.behind), 0)
 			}
 			r.resumed = false
 			// Without grouping each emitting step is one chunk of the step's tokens.
@@ -1775,6 +1780,32 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 		d.flushUndelivered(r, f, end)
 		d.finish(r, f, end)
 	}
+}
+
+// streamThreads is the threads a token passes one at a time on its way to the client: the event loop of the engine's API
+// server, which sends a step's tokens request by request in the order the engine lists them, and the client's, which reads them.
+const streamThreads = 2
+
+// streamedBeside is the requests past their first token whose tokens of the step are handed on before the step's first ones:
+// an engine lists the requests it runs in the order they started, and one that sends every StreamInterval tokens has that
+// share of them to send.
+func (d *EngineDriver) streamedBeside(b engine.Batch, res engine.Result) int64 {
+	if len(res.FirstTokens) == 0 || d.cfg.OutputTokenProcessingTime == 0 {
+		return 0
+	}
+	n := len(res.Emitted) - len(res.FirstTokens)
+	if b.Steady != nil {
+		n += b.Steady.Count
+		if res.Steady != nil {
+			n -= len(res.Steady.Except)
+		}
+	}
+	return int64(max(n, 0) / max(d.cfg.StreamInterval, 1))
+}
+
+// handedOnAt is when the client has read the nth token of a step that ended at end.
+func (d *EngineDriver) handedOnAt(end, nth int64) int64 {
+	return end + streamThreads*nth*d.cfg.OutputTokenProcessingTime
 }
 
 // flushRun writes r's pending run of one-token decode steps to its ITL, ClientITL and
@@ -2014,7 +2045,8 @@ func (d *EngineDriver) complete(r *driverReq, f engine.Finished, end int64) {
 	if len(req.OutputTokens) > 0 {
 		overhead = d.cfg.PostDecodeFixedOverhead
 	}
-	e2e := req.FirstTokenTime + itlSum + overhead
+	// By the time a request ends it is among the first its engine lists, so its last token waits for no other's.
+	e2e := req.FirstTokenTime - r.behind + itlSum + overhead
 	var itl float64
 	if f.OutputTokens > 0 {
 		itl = float64(itlSum) / float64(max(f.OutputTokens-1, 1))

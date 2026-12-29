@@ -53,10 +53,10 @@ func TestEngineDriver_StreamIntervalGroupsDelivery(t *testing.T) {
 	if len(req.ITL) != 24 {
 		t.Errorf("per-step ITL entries = %d, want 24: the engine's steps do not change", len(req.ITL))
 	}
-	if req.FirstTokenTime != 115 {
-		t.Errorf("TTFT = %d, want 115: the first output is sent at once", req.FirstTokenTime)
+	if req.FirstTokenTime != 120 {
+		t.Errorf("TTFT = %d, want 120: the first output is sent at once", req.FirstTokenTime)
 	}
-	if got, w := d.Metrics.RequestE2Es["r"], float64(115+24*101); got != w {
+	if got, w := d.Metrics.RequestE2Es["r"], float64(120+24*101); got != w {
 		t.Errorf("E2E = %v, want %v: grouping moves no token's production", got, w)
 	}
 }
@@ -106,8 +106,9 @@ func TestEngineDriver_StreamIntervalMovesClientITLAndLeavesTheRestAlone(t *testi
 		var clients, steps int
 		for i := range base {
 			b, g := base[i], got[i]
-			if g.FirstTokenTime != b.FirstTokenTime {
-				t.Errorf("interval %d, %s: TTFT %d, want %d", s, g.ID, g.FirstTokenTime, b.FirstTokenTime)
+			// Fewer chunks of the others leave a step, so a first token never waits longer for them.
+			if g.FirstTokenTime > b.FirstTokenTime {
+				t.Errorf("interval %d, %s: TTFT %d, want at most %d", s, g.ID, g.FirstTokenTime, b.FirstTokenTime)
 			}
 			if g.DepartureTime != b.DepartureTime {
 				t.Errorf("interval %d, %s: departure %d, want %d", s, g.ID, g.DepartureTime, b.DepartureTime)
@@ -203,7 +204,8 @@ func TestClientTokenGaps_TokensOfOneChunkShareItsArrival(t *testing.T) {
 // The itl series of the measured summary (the registry's itl, pooled over every gap between
 // output tokens) is the client's: grouping leaves its count and mean as they were, since the
 // same tokens arrive over the same time, and moves its shape: the median gap falls to zero and the
-// longest gap grows. TTFT, E2E and the request's mean ITL (TPOT) are unchanged (the sibling test).
+// longest gap grows. E2E is unchanged. TTFT falls by the chunks of the others that no longer leave the step before
+// a first token does, and the request's mean ITL (TPOT), which runs from the first token to the last, grows by as much.
 func TestSummary_ITLSeriesMovesWithStreamInterval(t *testing.T) {
 	_, bd := streamRun(t, 1)
 	_, gd := streamRun(t, 10)
@@ -221,8 +223,8 @@ func TestSummary_ITLSeriesMovesWithStreamInterval(t *testing.T) {
 	if g.ClientITLP99Ms <= b.ClientITLP99Ms {
 		t.Errorf("itl p99 %v grouped, %v at the default: the gap before a chunk of ten must be longer", g.ClientITLP99Ms, b.ClientITLP99Ms)
 	}
-	if b.TTFTMeanMs != g.TTFTMeanMs || b.E2EMeanMs != g.E2EMeanMs || b.RequestITLMeanMs != g.RequestITLMeanMs {
-		t.Errorf("grouping moved TTFT, E2E or TPOT: %v/%v, %v/%v, %v/%v", b.TTFTMeanMs, g.TTFTMeanMs, b.E2EMeanMs, g.E2EMeanMs, b.RequestITLMeanMs, g.RequestITLMeanMs)
+	if g.TTFTMeanMs > b.TTFTMeanMs || b.E2EMeanMs != g.E2EMeanMs || g.RequestITLMeanMs < b.RequestITLMeanMs {
+		t.Errorf("grouping moved E2E, raised TTFT or cut TPOT: %v/%v, %v/%v, %v/%v", b.TTFTMeanMs, g.TTFTMeanMs, b.E2EMeanMs, g.E2EMeanMs, b.RequestITLMeanMs, g.RequestITLMeanMs)
 	}
 }
 
