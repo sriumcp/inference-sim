@@ -140,6 +140,9 @@ const (
 // token's expert rows before it) and a token stream's Shape.Window (the gather of its input before it).
 const SameLaunch = 1
 
+// TopKAlone, in a top-k entry's Shape.Heads, says that the entry is torch.topk by itself: its scores are ready.
+const TopKAlone = 1
+
 // Attention entries.
 
 // MaskedVerify, in an attention entry's Shape.M, says that the engine runs a speculative verify under a full custom mask,

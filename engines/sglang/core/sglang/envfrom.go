@@ -27,8 +27,8 @@ const envIssue = "inference-sim/inference-sim#2460"
 //
 // PYTHONNOUSERSITE is accepted at any value: the field list proves it inert (oracle/inertness/PYTHONNOUSERSITE.json).
 // Any other variable the engine reads no value of is refused by name: it is accepted only at the value that is
-// its default (SGLANG_ENABLE_JIT_DEEPGEMM true, environ.py:1348, which only chooses DeepGEMM's kernels;
-// SGLANG_RADIX_FORCE_MISS false, environ.py:722) or not at all.
+// its default (SGLANG_RADIX_FORCE_MISS false, environ.py:722) or not at all. SGLANG_ENABLE_JIT_DEEPGEMM (true,
+// environ.py:1348) off is a server without DeepGEMM's kernels, which config.CheckNoDeepGEMM takes where none would run.
 func EnvFrom(base Env, raw map[string]any) (Env, error) {
 	names := make([]string, 0, len(raw))
 	for n := range raw {
@@ -62,9 +62,8 @@ func EnvFrom(base Env, raw map[string]any) (Env, error) {
 			out.DisableOverlapAfterPrefill, err = envBool(name, text)
 		case "SGLANG_ENABLE_JIT_DEEPGEMM":
 			var on bool
-			if on, err = envBool(name, text); err == nil && !on {
-				err = fmt.Errorf("environment variable %s=%s is not modelled: it turns DeepGEMM's kernels off, which the cost model does not price (%s)", name, text, envIssue)
-			}
+			on, err = envBool(name, text)
+			out.NoDeepGEMM = err == nil && !on
 		case "PYTHONNOUSERSITE":
 			// CPython reads it at start-up to leave the user's site-packages off sys.path; no code of SGLang's
 			// serving process names it, so it changes no decision (fields.json: proven inert, kind unread).

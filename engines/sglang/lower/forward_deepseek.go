@@ -127,12 +127,18 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		}
 		return k
 	}
+	if arch == mistralLarge3 {
+		f.asMistral()
+	}
 	f.neverWhole = rel.NoWholeGLMPrefill && major == 10 && arch == "GlmMoeDsaForCausalLM"
 	kinds := map[string]*model.LayerKind{}
 	for i := range g.LayerKinds {
 		kinds[g.LayerKinds[i].ID] = &g.LayerKinds[i]
 	}
 	stack, V := g.Stack.Expand(), g.Global.VocabSize
+	if f.opening != nil {
+		f.opening()
+	}
 	f.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: f.H}, !dp)
 	for i, id := range stack {
 		if kinds[id] == nil {
@@ -201,8 +207,10 @@ type deepseekForward struct {
 	// boundary, where set, states what stands between two sub-blocks in place of the all-reduce with its norm (the
 	// hyper-connections of glm5NextForward): before layer i's mixer, or (second) before its MLP
 	boundary func(i int, second bool)
-	opens    bool                 // the next entry opens an overlap region: every stream before it has joined
-	into     *[]plan.LoweredLayer // the forward being stated: the target's, or a drafter's
+	opening  func()                  // the launches before the embedding
+	selects  func(i, experts, k int) // the experts' choice, where it runs before their kernel
+	opens    bool                    // the next entry opens an overlap region: every stream before it has joined
+	into     *[]plan.LoweredLayer    // the forward being stated: the target's, or a drafter's
 }
 
 func (f *deepseekForward) entry(layer int, role string, r forwardRow, s plan.PrimitiveShape, coll bool) *plan.LoweredLayer {
@@ -412,6 +420,9 @@ func (f *deepseekForward) mlp(i int, kind *model.LayerKind) error {
 		}
 		fp4Experts = d == model.DTypeNVFP4
 		f.router(i, router.N, f.rel.CastsRoutingScores && f.expertsRow == rowTRTExperts)
+		if f.selects != nil {
+			f.selects(i, router.N, ex.TopK)
+		}
 		if f.ep > 1 && f.expertsRow == rowTritonMoE { // topk_ids = local_expert_mapping[topk_ids] (token_dispatcher/standard.py dispatch)
 			f.entry(i, plan.RoleTokenStream, rowAt, plan.PrimitiveShape{N: ex.TopK, K: ex.TopK * 2 * expertIDBytes, M: ex.TopK * expertIDBytes, Heads: 1}, false)
 		}
@@ -486,7 +497,7 @@ func (f *deepseekForward) router(i, experts int, casts bool) {
 	var above plan.StepWhen
 	opens := f.opens
 	tiny := tinyGate(f.rel, experts, f.H)
-	if tiny != 0 || f.rel.FewTokenGate == config.GateOneWidth && f.H == smallRouterWidth && (experts == 256 || experts == 384) {
+	if tiny != 0 || f.rel.FewTokenGate == config.GateOneWidth && f.H == smallRouterWidth && (experts == 128 || experts == 256 || experts == 384) {
 		f.entry(i, plan.RoleGateFP32, rowJIT, plan.PrimitiveShape{M: smallRouterTokens, N: experts, K: f.H, Heads: tiny, Format: bf16Format}, false).When.MaxTokens = smallRouterTokens
 		above.MinTokens, f.opens = smallRouterTokens+1, opens
 	}

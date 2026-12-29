@@ -332,6 +332,7 @@ var acceptedModels = map[string][]int{
 	"MuseSparkForConditionalGeneration":       {9, 10},
 	"Qwen4ExpForConditionalGeneration":        {9, 10},
 	"MiniMaxM3SparseForConditionalGeneration": {9, 10},
+	"PixtralForConditionalGeneration":         {10},
 }
 
 // unloweredDrafters are accepted architectures whose MTP draft model SGLang builds by renaming the

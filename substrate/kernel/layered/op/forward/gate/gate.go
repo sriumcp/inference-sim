@@ -76,13 +76,17 @@ func topK(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Probl
 	}
 	const fp32, index = 4, 8
 	t, row, g := max(o.Padded(c), 1), o.Row(l), forward.GraphFlag(l, c.Launch)
+	choice := op.Problem{Row: row, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemReduction, Shape: motif.Shape{M: t, N: n, Batch: k, In: plan.DtypeFP32, Flags: g}}}
+	if l.Shape.Heads == shapeflag.TopKAlone {
+		return append(dst, choice), nil
+	}
 	stream := func(elems, rd, wr, ops, sfu int64) op.Problem {
 		return op.Problem{Row: row, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemElementwise, Shape: motif.Shape{M: elems, N: rd, K: wr, Batch: ops, Groups: sfu, Flags: g}}}
 	}
 	return append(dst,
 		stream(t*n, t*n*fp32, t*n*fp32, 4, 1), // the maximum, the exponential of the difference, the sum and the scaling
 		stream(t*n, t*n*fp32, t*n*fp32, 1, 0),
-		op.Problem{Row: row, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemReduction, Shape: motif.Shape{M: t, N: n, Batch: k, In: plan.DtypeFP32, Flags: g}}},
+		choice,
 		stream(t*k, t*k*(index+fp32), t*k*fp32, 1, 0)), nil
 }
 

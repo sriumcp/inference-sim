@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -213,6 +214,34 @@ func TestScore_GLM52EnableMetricsIsResolvedByTheCommittedRule(t *testing.T) {
 	}
 }
 
+// GIVEN a server started with DeepGEMM off
+// WHEN its launch is read
+// THEN on Blackwell its FP8 linears are stated on FlashInfer's products unless the launch names others, and on Hopper nothing is.
+func TestScore_SGLangWithoutDeepGEMMNamesItsLinears(t *testing.T) {
+	for _, tc := range []struct{ hw, flag, env, want string }{
+		{"b200", "", "0", "flashinfer_trtllm"}, {"gb300", "--fp8-gemm-runner-backend=auto", "0", "flashinfer_trtllm"},
+		{"b200", "--fp8-gemm-runner-backend=cutlass", "0", "cutlass"}, {"b200", "", "1", ""}, {"h200", "", "0", ""},
+	} {
+		c := &scoreCell{Hardware: tc.hw, ServerArgs: &cellServerArgs{Argv: []string{"--tp=8"}, Env: map[string]any{"SGLANG_ENABLE_JIT_DEEPGEMM": tc.env}}}
+		if tc.flag != "" {
+			c.ServerArgs.Argv = append(c.ServerArgs.Argv, tc.flag)
+		}
+		fs, err := c.sglangServerFacts()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range fs {
+			if f.Key == "fp8_gemm_runner_backend" {
+				got = append(got, fmt.Sprint(f.Value))
+			}
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Errorf("%+v: %v", tc, got)
+		}
+	}
+}
+
 // TestALoneCellOfATightModelIsScored: a cells file may hold one cell whose model does not fit under
 // the engine's defaults (its share of memory, or a context of the model's full length); its own launch
 // arguments make room, so it runs. A setting the engine does not know must not hide that.
@@ -220,6 +249,8 @@ func TestALoneCellOfATightModelIsScored(t *testing.T) {
 	for _, c := range []*scoreCell{
 		{ID: "tight", Model: "deepseek-r1-0528", Engine: "sglang", Hardware: "b200", GPUs: 4, TP: 4, DP: 1, PP: 1, GPUsPerNode: 8,
 			ISL: 8192, OSL: 1024, Concurrency: 32, NumPrompts: 64, Settings: map[string]any{"variant": "TP4DP1"}},
+		{ID: "backends", Model: "mistral-large-3-675b-instruct-2512-nvfp4", Engine: "sglang", Hardware: "b200", GPUs: 8, TP: 8, DP: 1, PP: 1, GPUsPerNode: 8,
+			ISL: 8192, OSL: 512, BatchSize: 1, ServerArgs: &cellServerArgs{Argv: []string{"--moe-runner-backend=flashinfer_trtllm", "--chat-template=mistral"}}},
 		{ID: "long", Model: "deepseek-v4-pro", Engine: "vllm", Hardware: "h200", GPUs: 8, TP: 1, DP: 8, PP: 1, GPUsPerNode: 8, EnableExpertParallel: true,
 			ISL: 8192, OSL: 1024, Concurrency: 32, NumPrompts: 64, Settings: map[string]any{"max_model_len": 9472, "enable_flashinfer_autotune": false}},
 	} {

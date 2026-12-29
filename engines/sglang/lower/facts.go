@@ -171,6 +171,10 @@ type archFacts struct {
 	// noTextModelType is a multimodal class whose hf_text_config states no model_type ("", the oracle's
 	// model_facts for MiniMax-M3).
 	noTextModelType bool
+	// ctRead is a class whose compressed-tensors FP8 and NVFP4 checkpoints are lowered from the format each node states.
+	// eagerPrefill is a multimodal class outside multimodal_breakable_cuda_graph_supported_model_archs
+	// (configs/model_config.py:2789-2805@c4af57ff), whose prefills are not captured.
+	ctRead, eagerPrefill bool
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -255,6 +259,11 @@ var archTable = map[string]archFacts{
 	// index_topk, which the Lite checkpoint does not state (model_config.py:199-223).
 	"LongcatFlashNgramForCausalLM": {modelType: "longcat_flash", translatedTo: "LongcatFlashForCausalLM", asymmetricKV: true,
 		fp8Block: []int{128, 128}},
+	// Mistral-Large-3: params.json with experts and a vision encoder is read as DeepSeek-V3's text model inside Pixtral's class,
+	// whose configuration holds the text model's hidden size one level down (hf_transformers/mistral_utils.py
+	// adapt_config_dict, _remap_mistral_vision_args@c4af57ff).
+	mistralLarge3: {modelType: "pixtral", textModelType: "deepseek_v3", translatedTo: "PixtralForConditionalGeneration", asymmetricKV: true,
+		fp8Block: []int{128, 128}, nestedHidden: true, multimodal: true, towerFromGraph: true, ctRead: true, eagerPrefill: true},
 	// GLM-5.3-Flash (models/glm5_next.py@c4af57ff): Kimi delta attention on three layers of four and sparse MLA with
 	// a pooled index (index_kpool 4) on the fourth, hyper-connections, routed experts and a vision tower of 24 layers
 	// of width 1024. Its head width equals v_head_dim (qk_nope 256, qk_rope 0), so its KV is symmetric.
@@ -336,7 +345,7 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 		f.QuantScaleFmt = &sf
 	}
 	if t.multimodal {
-		f.IsMultimodal, f.MultimodalBreakableGraphSupported, f.HasVisionConfig = true, true, true
+		f.IsMultimodal, f.MultimodalBreakableGraphSupported, f.HasVisionConfig = true, !t.eagerPrefill, true
 		layers, hidden := t.visionLayers, t.visionHidden
 		if t.towerFromGraph {
 			var ok bool
@@ -386,12 +395,20 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 		m := "compressed-tensors"
 		f.QuantMethod = &m
 	case model.DTypeBF16:
+	case model.DTypeNVFP4:
+		// The checkpoint names its method (quant_method, read below) and each node the format it is stored in.
+		if !t.ctRead || g.Global.QuantMethod != "compressed-tensors" {
+			return config.ModelFacts{}, &NotLowered{Name: "weight format " + string(g.Global.WeightDType), Issue: issueLower}
+		}
 	case model.DTypeFP8:
 		// The fp8 checkpoint of these architectures is block-quantized (the oracle's model_facts
 		// record weight_block_size); a graph that states a scale of another block is a different
 		// quant method.
 		if s := g.Global.WeightScale; t.fp8Block == nil || s != nil && s.Elements != cmp.Or(t.scaleElements, t.fp8Block[0]*t.fp8Block[1]) {
 			return config.ModelFacts{}, &NotLowered{Name: "fp8 weights of another block scale", Issue: issueLower}
+		}
+		if t.ctRead && g.Global.QuantMethod == "compressed-tensors" { // read below; its blocks are not a weight_block_size
+			break
 		}
 		// An MXFP8 checkpoint states quant_method mxfp8 (MiniMax-M3); the others fp8.
 		m := "fp8"

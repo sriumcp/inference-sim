@@ -170,6 +170,11 @@ func resolveFromPool(pool Pool, s engine.Spec) (resolution, error) {
 	if err := config.CheckMegaMoEBudget(&a, pool.Model, env.MegaMoETokensPerRank); err != nil {
 		return resolution{}, err
 	}
+	if env.NoDeepGEMM {
+		if err := config.CheckNoDeepGEMM(&a, pool.Model); err != nil {
+			return resolution{}, err
+		}
+	}
 	if err := lower.CheckAttentionBackends(&a, pool.Model.AttentionArch, pool.Chip.Capability[0]); err != nil {
 		return resolution{}, err
 	}

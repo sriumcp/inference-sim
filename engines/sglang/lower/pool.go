@@ -238,6 +238,11 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 			}
 		}
 	}
+	if in.Model.Global.Architecture == mistralLarge3 {
+		if err := refuseMistral(&low.Plan, &res.Args); err != nil {
+			return nil, err
+		}
+	}
 	if layered {
 		rel, err := ReleaseOf(in)
 		if err != nil {
@@ -392,7 +397,7 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 			// configs/model_config.py:2371-2381, with _modelopt_override_quantization_method, layers/quantization/
 			// base_config.py:223-253, and ModelOptMixedPrecisionConfig.override_quantization_method,
 			// modelopt_quant.py:832-838): the weights are served as the graph stores them, node by node.
-		case q == "compressed-tensors" && g.Global.WeightDType == model.DTypeINT4 && g.Global.QuantMethod == "compressed-tensors":
+		case q == "compressed-tensors" && (g.Global.WeightDType == model.DTypeINT4 || archTable[g.Global.Architecture].ctRead) && g.Global.QuantMethod == "compressed-tensors":
 			// The checkpoint's own format: the quantization method only names the loader.
 		default:
 			why := " on a " + string(g.Global.WeightDType) + " checkpoint"
@@ -986,6 +991,10 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 			// MiniMaxM3MoE binds its runner with no routing method (topk.bind_runner_backend(runner),
 			// models/minimax_m3.py:451-459@c4af57ff), so the bypass test fails on an unspecified method
 			// (topk.py _can_bypass_trtllm_routing) and SGLang's own top-k is a launch of its own.
+			return plan.KernelImpl{}, plan.RoutingSeparate, nil
+		case mistralLarge3:
+			// Renormalize with a grouped top-k and no correction bias (mistral_utils.py _remap_moe_args, deepseek_v2.py:780-850
+			// @c4af57ff), which the bypass test refuses: SGLang's own grouped top-k is a launch of its own.
 			return plan.KernelImpl{}, plan.RoutingSeparate, nil
 		case "Qwen3MoeForCausalLM":
 			// Qwen3MoeSparseMoeBlock builds TopK(top_k, renormalize=norm_topk_prob, use_grouped_topk=False) with a

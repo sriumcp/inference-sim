@@ -228,3 +228,19 @@ the captures, so every prefill runs absorbed.
 - **Top-k.** `torch.topk` over 384 scores (`gate.KernelRowTopK`, PyTorch v2.14.1 TensorTopK.cu, SortingRadixSelect.cuh): a block a row, two
   bits a pass. The passes are bounded by the sign, the exponent and log2 384 bits; the operations of a score are counted from the source.
 - **n-gram embedding.** 12 table rows a token beside the word's, both all-reduced, a batched product to the hidden width and a mean.
+
+### Mistral-Large-3 on compute capability 10
+
+`lower/forward_mistral.go` lowers its FP8 and NVFP4 checkpoints at tensor parallelism on `trtllm_mla` over a bf16 cache and FlashInfer's
+TRT-LLM experts. SGLang reads `params.json` as DeepSeek-V3's text model inside Pixtral's class (`hf_transformers/mistral_utils.py`), so
+the layers are `models/deepseek_v2.py`'s, but the class is outside the lists that fuse the all-reduce with the norm and that capture a
+multimodal model's prefill: the sums are SGLang's own all-reduce and prefills run eager, multi-head.
+
+- **Choice of the experts.** Grouped, with no bias, so FlashInfer's kernel cannot make it (`layers/moe/topk.py` _can_bypass_trtllm_routing):
+  the gate's scores go through `grouped_topk_gpu`, which Inductor compiles around two `torch.topk` (the best group of one, then 4 of 128).
+  Eight launches are stated; the pointwise loops are taken as Inductor fuses them, by shared shape and data, not read from its output.
+- **Experts.** compressed-tensors' own methods over the kernels DeepSeek-V3 (FP8) and ModelOpt (NVFP4) run, given ids. Neither defers the
+  last reduction to add the shared expert's output, and no kernel fuses the shared expert's activation: both are ModelOpt's alone.
+- **Linears.** FP8 blocks on FlashInfer's TRT-LLM products: the benchmark turns DeepGEMM off and `auto` falls to them
+  (`layers/quantization/fp8_utils.py` _dispatch_auto_backend). NVFP4 on the 4-bit linear; its attention's projections are bf16.
+- **Position scale.** Computed in six launches a step (`_get_llama_4_scaling`); the backend applies it only over an FP8 cache.

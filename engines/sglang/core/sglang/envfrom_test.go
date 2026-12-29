@@ -28,6 +28,9 @@ func TestEnvFromSetsTheVariablesTheSchedulerReads(t *testing.T) {
 	if got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
+	if off, err := EnvFrom(DefaultEnv(), map[string]any{"SGLANG_ENABLE_JIT_DEEPGEMM": "0"}); err != nil || !off.NoDeepGEMM {
+		t.Errorf("DeepGEMM off: %+v, %v", off, err)
+	}
 	if def, _ := EnvFrom(DefaultEnv(), nil); def != DefaultEnv() {
 		t.Errorf("an empty map changes the default environment: %+v", def)
 	}
@@ -38,7 +41,7 @@ func TestEnvFromRefusesWhatItCannotHonourByName(t *testing.T) {
 		v     any
 		issue string
 	}{
-		"SGLANG_ENABLE_JIT_DEEPGEMM":           {"false", "#2460"},
+		"SGLANG_ENABLE_JIT_DEEPGEMM":           {"off", "boolean"},
 		"SGLANG_RADIX_FORCE_MISS":              {"true", "#2449"},
 		"SGLANG_SOMETHING_ELSE":                {"1", "#2460"},
 		"SGLANG_RETRACT_DECODE_STEPS":          {"1.5", "integer"},

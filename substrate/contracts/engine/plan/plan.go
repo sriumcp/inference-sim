@@ -1323,7 +1323,8 @@ const (
 	// RoleSelectedAttention is the grouped-query attention over the tokens of those pools.
 	RolePooledIndex       = "pooled_index"
 	RoleSelectedAttention = "selected_attention"
-	// RoleTopK chooses each token's Shape.K best of Shape.N scores in PyTorch: the softmax, the bias, torch.topk and the gather.
+	// RoleTopK chooses each token's Shape.K best of Shape.N scores in PyTorch: the softmax, the bias, torch.topk and the gather
+	// (shapeflag.TopKAlone: torch.topk by itself).
 	RoleTopK = "top_k"
 	// RoleBatchedLinear is torch.bmm of a token's Shape.Heads rows with Shape.Heads weights of Shape.N by Shape.K.
 	RoleBatchedLinear = "batched_linear"

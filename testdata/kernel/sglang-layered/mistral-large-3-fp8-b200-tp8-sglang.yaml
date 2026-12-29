@@ -1,0 +1,22 @@
+# Mistral-Large-3's FP8 checkpoint on one B200 node at tp 8 on SGLang, priced by the layered core (EXPERIMENTAL, DESIGN_R4 §2): the
+# deployment of SGLang's weekly static-batch cells (test/registered/e2e/models_large/test_mistral_large3.py@c4af57ff, which turns
+# DeepGEMM off; auto then takes FlashInfer's FP8 products, fp8_utils.py _dispatch_auto_backend). cmd/sglang_layered_mistral_test.go reads it.
+kind: Scenario
+name: mistral-large-3-fp8-b200-tp8-sglang
+model: mistral-large-3-675b-instruct-2512
+engine: {kind: sglang}
+cluster: {hardware: b200, nodes: 1, gpus_per_node: 8}
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+---
+kind: Deployment
+name: mistral-large-3-fp8-b200-tp8-sglang
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 8, pp: 1, dp: 1}
+    engine:
+      attention_backend: trtllm_mla
+      moe_runner_backend: flashinfer_trtllm
+      fp8_gemm_runner_backend: flashinfer_trtllm
+      env: {SGLANG_ENABLE_JIT_DEEPGEMM: '0'}

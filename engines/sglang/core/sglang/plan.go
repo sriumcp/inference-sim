@@ -101,6 +101,8 @@ type Env struct {
 	// DecodeLengthSplits is SGLANG_TRTLLM_MHA_DECODE_SEQ_LEN_SPLITS (environ.py:1465@c4af57ff): the groups by length that
 	// TensorRT-LLM's decode attention cuts its requests into, one launch a group (lower.stateLengthGroups).
 	DecodeLengthSplits int
+	// NoDeepGEMM is SGLANG_ENABLE_JIT_DEEPGEMM (environ.py:1348) turned off (config.CheckNoDeepGEMM).
+	NoDeepGEMM bool
 }
 
 // DefaultEnv is the environment of a process that sets none of them.

@@ -113,6 +113,20 @@ func (c *scoreCell) sglangLaunchValues(fs []runFact) []runFact {
 	return fs
 }
 
+// sglangWithoutDeepGEMM states the block-FP8 linears' backend of a server run with SGLANG_ENABLE_JIT_DEEPGEMM off on Blackwell:
+// auto falls to FlashInfer's TRT-LLM products there (layers/quantization/fp8_utils.py _dispatch_auto_backend@c4af57ff).
+func (c *scoreCell) sglangWithoutDeepGEMM(fs []runFact, src string) []runFact {
+	const variable, field = "SGLANG_ENABLE_JIT_DEEPGEMM", "fp8_gemm_runner_backend"
+	on, set := c.ServerArgs.Env[variable]
+	stated := func(f runFact) bool { return f.Key == field && f.Value != "auto" }
+	if hw := strings.ToLower(c.Hardware); !set || score.Text(on) != "0" && score.Text(on) != "false" ||
+		!strings.HasPrefix(strings.TrimPrefix(hw, "g"), "b") || slices.ContainsFunc(fs, stated) {
+		return fs
+	}
+	fs = slices.DeleteFunc(fs, func(f runFact) bool { return f.Key == field })
+	return append(fs, runFact{Key: field, Value: "flashinfer_trtllm", Source: src + " (" + variable + "=0, fp8_utils.py _dispatch_auto_backend@c4af57ff)"})
+}
+
 // sglangServerFacts are the cell's server launch as facts, by the field names of the port.
 func (c *scoreCell) sglangServerFacts() ([]runFact, error) {
 	if c.ServerArgs == nil {
@@ -123,11 +137,26 @@ func (c *scoreCell) sglangServerFacts() ([]runFact, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cell %s: server_args: %w", c.ID, err)
 	}
-	fs = c.sglangLaunchValues(sglangDecodeGraphs(c.sglangPrefillGraphDisabled(fs, src)))
+	fs = c.sglangWithoutDeepGEMM(c.sglangLaunchValues(sglangDecodeGraphs(c.sglangPrefillGraphDisabled(fs, src))), src)
 	for _, k := range scoreSortedKeys(c.ServerArgs.Env) {
 		fs = append(fs, runFact{Key: k, Env: true, Value: c.ServerArgs.Env[k], Source: src})
 	}
 	return fs, nil
+}
+
+// launchBackends are the kernels' backends the cell's SGLang launch names.
+func (c *scoreCell) launchBackends() map[string]any {
+	fs, err := c.sglangServerFacts()
+	if err != nil {
+		return nil
+	}
+	out := map[string]any{}
+	for _, f := range fs {
+		if !f.Env && strings.HasSuffix(f.Key, "_backend") {
+			out[f.Key] = f.Value
+		}
+	}
+	return out
 }
 
 // sglangArgvFacts reads an SGLang launch's flags as argparse does at the pin: --name value,

@@ -177,6 +177,9 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph,
 	if deepseekArchs[arch] || kimiArchs[arch] && major == 10 {
 		return lowerDeepseek(p, a, g, chip, rel)
 	}
+	if arch == mistralLarge3 {
+		return lowerMistral(p, a, g, chip, rel)
+	}
 	if arch == longcatNgram {
 		return lowerLongcat(p, a, g, chip, rel)
 	}
