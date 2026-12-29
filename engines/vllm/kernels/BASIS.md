@@ -93,3 +93,17 @@ on another row goes to the other rules. Gaps:
   architecture at the pin and FULL_DECODE_ONLY replays no graph for a prefill or mixed step, so
   those steps run the Python forward. Its framework actions per call are round 3's counts read
   from v0.21.0 (guessed), less the two RMSNorm calls a layer the pin fuses into mHC.
+
+## Nemotron-H (kernels/mamba, FlashInfer's non-gated experts)
+
+vllm@3b3ffc977c, H200, the FP8 checkpoint under expert parallelism. What the source does not settle:
+
+- The Mamba2 scan's tiles are autotuned on head dims alone (`mamba_mixer2.py:620-650`), so the winner is not in the source.
+  `kernels/mamba` takes each set's smallest tile; another choice moves a prompt step by at most 1.1%. Unverified.
+- `selective_state_update` reads its tuned file, H200's (`mamba_ssm.py:60-158`). Not autotuned.
+- FlashInfer's `cutlass_fused_moe` and CuTe DSL experts run the autotuner's tactic. Both take the shared proxy
+  (`substrate/kernel/layered/dispatch/fimoe`): the smallest token tile holding an active expert's expected rows. Unverified.
+- The CuTe DSL experts (the MTP module's, bf16) are the row `flashinfer cute_dsl_fused_moe_bf16[cute-dsl]`, priced as launches
+  outside the captured graph's kernel links, like FlashInfer CUTLASS's.
+- The router at 16 tokens or fewer and the latent projections are priced on the cuBLAS rows.
+- A prefix-cache checkpoint is placed without the hash lookahead beyond one token; mixed verify widths run at the widest.

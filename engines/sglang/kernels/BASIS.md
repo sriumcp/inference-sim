@@ -148,7 +148,7 @@ Assumptions on both, and on sm_90:
   `selective_state_update` (BLOCK_SIZE_M 8, one warp) is fixed in source and verified.
 - FlashInfer's bf16 `cutlass_fused_moe` tactic is the autotuner's. The rule takes swap-AB with the
   smallest token tile of {16, 32, 64, 128, 256} holding an active expert's expected rows while they
-  are at most 128, else 128x128 (`dispatch/ficutlass.go`). Unverified.
+  are at most 128, else 128x128 (`substrate/kernel/layered/dispatch/fimoe/unscaled.go`). Unverified.
 - The router's top-k is the JIT Triton `moe_fused_gate` (512 experts, top 22, one group); it is
   priced on the grouped-top-k motif through the experts role's routing alias.
 - sgl-flash-attn3 `v1` on GQA takes vllm-flash-attn's Hopper decision (`fa3hopper`) at page 1,

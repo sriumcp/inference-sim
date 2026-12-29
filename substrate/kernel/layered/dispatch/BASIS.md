@@ -16,3 +16,5 @@ set read from source and binary; a logged choice wins); open selectors are porte
   record it (token tile M rounded to 8, smallest weight tile that fits one wave, clusters up to 4,
   split-K to fill the SMs at > 20 k-blocks a split; `nvjet.go`, DECODE_GAP §16), because the argmin
   at θ cannot see why cuBLAS splits; above, the argmin over round 3's generic space.
+- `fimoe/unscaled.go`: FlashInfer's unscaled experts (CUTLASS bf16 and per-tensor FP8, CuTe DSL bf16) run a tactic its
+  autotuner measured. The proxy both engines use is the smallest token tile holding an active expert's expected rows.
