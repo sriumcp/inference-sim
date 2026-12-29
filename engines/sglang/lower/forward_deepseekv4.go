@@ -1,5 +1,5 @@
 // Original to blis-sglang. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 6).
-// DeepSeek-V4's forward on the layered core, on compute capabilities 9 and 10, by code analysis of SGLang v0.5.12 to v0.5.14
+// DeepSeek-V4's forward on the layered core, on compute capabilities 9 and 10, by code analysis of SGLang v0.5.12 to v0.5.20
 // (python/sglang/srt/models/deepseek_v4.py and deepseek_v4_nextn.py; layers/attention/deepseek_v4_backend.py and dsv4/;
 // layers/quantization/mxfp4.py; jit_kernel/deepseek_v4.py, jit_kernel/dsv4 from v0.5.13). v0.5.11 has no DeepSeek-V4: a run
 // labelled with it used an image of the branch the model was merged from (lmsysorg/sglang:deepseek-v4-hopper, -blackwell, -b300),
@@ -67,7 +67,13 @@ func lowerDeepseekV4(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chi
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
 	}
 	sm := map[int]string{9: "sm_90a", 10: "sm_100a"}[major]
-	f := deepseekV4Forward{rel: rel, V: g.Global.VocabSize, major: major, mega: mega, streamMax: dsv4StreamTokens10}
+	f := deepseekV4Forward{rel: rel, V: g.Global.VocabSize, major: major, mega: mega, streamMax: dsv4StreamTokens10, rows: shapeflag.PromptRows}
+	if rel.PromptsAsDecodes {
+		f.rows = shapeflag.TokenRows
+	}
+	if a.EnableDeepseekV4Fp4Indexer {
+		f.keys = mxfp4Format
+	}
 	f.deepseekForward = deepseekForward{into: &p.Forward, mode: shapeflag.SeparateSelection, aligned: shapeflag.ActFP8Group, expertsRow: rowTRTExperts, p: p, tp: tp, attnTP: par.AttnTPSize,
 		dp: dp, ep: 1, fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize}
 	if major == 9 {
@@ -127,8 +133,10 @@ type deepseekV4Forward struct {
 	V         int
 	hc        int // hyper-connection streams
 	streamMax int
-	major     int  // the GPU's compute capability, 9 or 10
-	mega      bool // the routed experts run on MegaMoE, split over the data-parallel ranks
+	major     int               // the GPU's compute capability, 9 or 10
+	mega      bool              // the routed experts run on MegaMoE, split over the data-parallel ranks
+	rows      int               // which new tokens are query rows of their own (shapeflag.TokenRows, PromptRows)
+	keys      units.QuantFormat // the index's cached keys, where they are 4-bit (enable_deepseek_v4_fp4_indexer)
 }
 
 func (f *deepseekV4Forward) stream(i int, r forwardRow, n, rd, wr, ops int) {
@@ -136,9 +144,12 @@ func (f *deepseekV4Forward) stream(i int, r forwardRow, n, rd, wr, ops int) {
 }
 
 // reduceMix is the all-reduce of the sub-block before (all but the first) where its ranks share a tensor, its post-mix and
-// the pre-mix with the next one's norm, two launches in every release (SGLANG_OPT_FUSE_MHC_POST_PRE is off by default).
+// the pre-mix with the next one's norm, in one launch up to some tokens where the release fuses them (config.Release.SplitHyperMix).
 func (f *deepseekV4Forward) reduceMix(i int, second bool) {
-	s := plan.PrimitiveShape{N: f.H, K: f.hc, M: sinkhornIters, Window: shapeflag.NormFused, Heads: shapeflag.SeparateMix}
+	s := plan.PrimitiveShape{N: f.H, K: f.hc, M: sinkhornIters, Window: shapeflag.NormFused, Heads: shapeflag.FusedMix}
+	if f.rel.SplitHyperMix {
+		s.Heads = shapeflag.SeparateMix
+	}
 	if i == 0 && !second {
 		s.Heads = shapeflag.FirstBlock
 	} else if !f.dp {
@@ -176,7 +187,7 @@ func (f *deepseekV4Forward) target(stack []string, kinds map[string]*model.Layer
 		return fmt.Errorf("layer 6 (engine lowering): layer kind %q lacks its attention", first.ID)
 	}
 	// Once a step: the window's indices, the paged logits' schedule and FlashMLA's tile plan for each compression ratio.
-	f.entry(0, plan.RoleSparseMetadata, rowTritonEW, plan.PrimitiveShape{Window: att.Window, M: 2, KVHeads: shapeflag.TokenRows}, false).Eager = true
+	f.entry(0, plan.RoleSparseMetadata, rowTritonEW, plan.PrimitiveShape{Window: att.Window, M: 2, KVHeads: f.rows}, false).Eager = true
 	for i, id := range stack {
 		if kinds[id] == nil {
 			return fmt.Errorf("layer 6 (engine lowering): layer %d's kind %q is not in the graph", i, id)
@@ -324,7 +335,7 @@ func (f *deepseekV4Forward) attention(i int, kind *model.LayerKind) error {
 		// (compressor.py forward_compress).
 		launch(index, rowJIT, ix.HeadDim, ix.HeadDim*bf16Bytes, ix.HeadDim*bf16Bytes, dsv4StoreOps)
 		launch(index, rowJIT, ix.HeadDim, ix.HeadDim*bf16Bytes, ix.HeadDim*bf16Bytes, hadamardOps)
-		on(index, f.entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, M: att.IndexTopK, KVHeads: shapeflag.TokenRows}, false))
+		on(index, f.entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, M: att.IndexTopK, KVHeads: f.rows, Format: f.keys}, false))
 	}
 	if att.CompressRatio > 0 {
 		wkv, save := gemm("compressor_fused_wkv_wgate"), state("compressor_save_state")
@@ -339,7 +350,7 @@ func (f *deepseekV4Forward) attention(i int, kind *model.LayerKind) error {
 		launch(records, rowJIT, d, d*bf16Bytes, d*bf16Bytes, dsv4StoreOps)
 	}
 	f.opens = true
-	f.entry(i, plan.RoleSparseMLA, rowFlashMLA, plan.PrimitiveShape{Heads: padded, HeadDim: d, KVHeads: shapeflag.TokenRows, Window: att.Window, K: att.CompressRatio, M: att.IndexTopK, N: dsv4CacheBytes}, false)
+	f.entry(i, plan.RoleSparseMLA, rowFlashMLA, plan.PrimitiveShape{Heads: padded, HeadDim: d, KVHeads: f.rows, Window: att.Window, K: att.CompressRatio, M: att.IndexTopK, N: dsv4CacheBytes}, false)
 	// The output: the inverse rotation in place, the grouped product, and wo_b. On compute capability 10 the product is DeepGEMM's
 	// over block-FP8 numbers the engine quantizes first (SGLANG_OPT_FP8_WO_A_GEMM); on 9 the server turns that off and the product
 	// is torch.einsum over bf16 weights (server_args.py _handle_cache_compatibility's caller, deepseek_v4.py@v0.5.12).
@@ -348,7 +359,11 @@ func (f *deepseekV4Forward) attention(i int, kind *model.LayerKind) error {
 		f.entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: gl * ol, K: hl / gl * d, Format: bf16Format}, false)
 		f.stream(i, rowAt, gl*ol, gl*ol*bf16Bytes, gl*ol*bf16Bytes, 0) // einsum's rows made contiguous for wo_b
 	} else {
-		f.entry(i, plan.RoleGroupedOProj, rowDeepGEMM, plan.PrimitiveShape{Heads: hl, HeadDim: d, Experts: gl, N: ol, KVHeads: padded}, false)
+		o := plan.PrimitiveShape{Heads: hl, HeadDim: d, Experts: gl, N: ol}
+		if f.rel.PacksOutputScales {
+			o.KVHeads = padded
+		}
+		f.entry(i, plan.RoleGroupedOProj, rowDeepGEMM, o, false)
 	}
 	r, format, err := f.linear(oB)
 	if err != nil {
@@ -397,7 +412,7 @@ func (f *deepseekV4Forward) drafter(stack []string, kinds map[string]*model.Laye
 	f.opens = false
 	const width = bf16Bytes
 	f.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: f.H}, true)
-	f.entry(0, plan.RoleSparseMetadata, rowTritonEW, plan.PrimitiveShape{Window: att.Window, M: 1, Heads: 1, KVHeads: shapeflag.TokenRows}, false).Eager = true
+	f.entry(0, plan.RoleSparseMetadata, rowTritonEW, plan.PrimitiveShape{Window: att.Window, M: 1, Heads: 1, KVHeads: f.rows}, false).Eager = true
 	for _, x := range []struct {
 		n    *model.Node
 		rows int

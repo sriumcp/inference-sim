@@ -35,6 +35,11 @@ var acceptedFields = map[string][]any{
 	"prefill_delayer_max_delay_ms":     nil,
 	"schedule_conservativeness":        nil, // read by the scheduler's new-token estimate (core/sglang plan.go)
 	"enable_dp_lm_head":                {true, false},
+	// DeepSeek-V4's settings, each under the conditions deepseek_v4_settings.go states.
+	"disable_shared_experts_fusion":  {true, false},
+	"deepep_config":                  nil,
+	"load_snapshot_publish_interval": {1},
+	"enable_deepseek_v4_fp4_indexer": {true, false},
 	// The decode steps between two prefills while requests are decoding (core/sched shouldDeferPrefill). Under attention
 	// data parallelism the group keeps one cadence, which checkAccepted refuses.
 	"prefill_decode_interval":        nil,
@@ -353,6 +358,9 @@ func checkAccepted(args *ServerArgs, in Input) error {
 		return fmt.Errorf("model_path: SGLang's ServerArgs requires it (python/sglang/srt/arg_groups/fields/model.py:51@297e54fd)")
 	}
 	if err := checkSettingPairs(args); err != nil {
+		return err
+	}
+	if err := checkDeepseekV4Settings(args, in); err != nil {
 		return err
 	}
 	def := Defaults()

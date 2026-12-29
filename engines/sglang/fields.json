@@ -19224,7 +19224,8 @@
       "name": "deepep_config",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "deepep_config"
       },
       "status": "not_modelled",
       "evidence": {
@@ -19623,7 +19624,8 @@
       "name": "disable_shared_experts_fusion",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "disable_shared_experts_fusion"
       },
       "status": "not_modelled",
       "evidence": {
@@ -20375,7 +20377,8 @@
       "name": "enable_deepseek_v4_fp4_indexer",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_deepseek_v4_fp4_indexer"
       },
       "status": "not_modelled",
       "evidence": {
@@ -23288,7 +23291,8 @@
       "name": "load_snapshot_publish_interval",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "load_snapshot_publish_interval"
       },
       "status": "not_modelled",
       "evidence": {

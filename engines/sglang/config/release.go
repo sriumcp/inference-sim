@@ -185,6 +185,17 @@ type Release struct {
 	// -blackwell and -b300), launch apart what v0.5.12 fuses: the norm after each hyper-connection, and the norm, rotation and
 	// write of the queries, of the latent key and of the index's queries (srt/models/deepseek_v4.py, layers/attention/compressed).
 	ApartDeepSeekV4 bool
+	// PromptsAsDecodes: DeepSeek-V4 attends every row of a prompt with FlashMLA's sparse decode, over the fp8 cache, and scores
+	// it with the paged kernel; v0.5.15 gathers a prompt's keys, dequantized, for FlashMLA's sparse prefill, and those of a long
+	// lone prompt's index for DeepGEMM's kernel over keys that lie together (SGLANG_OPT_FLASHMLA_SPARSE_PREFILL,
+	// SGLANG_OPT_DSV4_NONPAGED_INDEXER, on from there; layers/attention/deepseek_v4_backend.py, dsv4/indexer.py).
+	PromptsAsDecodes bool
+	// PacksOutputScales: DeepSeek-V4 quantizes the attention's output with fp32 scales, from a dense copy, and DeepGEMM packs them;
+	// v0.5.15's quantizer reads the padded output and writes packed scales in one launch (sglang_per_token_group_quant_fp8_dsv4_wo_a).
+	PacksOutputScales bool
+	// SplitHyperMix: a hyper-connection's post-mix and the next one's pre-mix are two launches whatever the tokens; v0.5.18 fuses
+	// them up to 32 (SGLANG_OPT_FUSE_MHC_POST_PRE).
+	SplitHyperMix bool
 	// LengthsOnGPU are the attention backends that take a step's sequence lengths from the GPU, by the names of
 	// attention_backend. For any other, the overlap scheduler of a speculating server copies the lengths to the host before
 	// it prepares a step, and so waits until the last verify has published them (decide_needs_cpu_seq_lens and
@@ -270,6 +281,7 @@ var changes = []change{
 	{"", "v0.5.14", func(r *Release) {
 		r.SplitQueryKeyNorm, r.OneCTATopK, r.OneShapeFewRows, r.NoDraftPrefillGraph = true, true, true, true
 		r.NoDraftTuning = true
+		r.PromptsAsDecodes, r.PacksOutputScales = true, true
 	}, "", ""},
 	{"v0.5.14", "v0.5.14", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha"} }, "", ""},
 	{"", "v0.5.15", func(r *Release) { r.NoFlashInferPrefill, r.SerialQuantizer = true, true }, "", ""},
@@ -282,6 +294,7 @@ var changes = []change{
 	{"v0.5.17", "v0.5.18", func(r *Release) { r.SmallProducts = SmallProductsV17 }, "", ""},
 	{"v0.5.19", "v0.5.19", func(r *Release) { r.SmallProducts = SmallProductsV19 }, "", "20260908"},
 	{"v0.5.17", "v0.5.17", func(r *Release) { r.FlashInferLinears = "0.6.15" }, "", ""},
+	{"", "v0.5.17", func(r *Release) { r.SplitHyperMix = true }, "", ""},
 	{"", "v0.5.17", func(r *Release) { r.SlowMaskedVerify = true }, "", "20260812"},
 	{"", "v0.5.17", func(r *Release) { r.AddsSharedApart = true }, "", "20260805"},
 	{"", "v0.5.17", func(r *Release) { r.IndexKeysEverywhere = true }, "", "20260817"},

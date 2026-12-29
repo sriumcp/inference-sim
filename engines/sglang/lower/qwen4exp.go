@@ -35,6 +35,9 @@ func lowerCacheEntries(a *config.ServerArgs, g *model.Graph, c *plan.CacheFormat
 		}
 		override("enable_fused_moe_sum_all_reduce", "true", "false outside the layered core", fusedSumReason)
 	}
+	if a.EnableDeepseekV4Fp4Indexer {
+		c.Entries = append(c.Entries, fp4IndexEntries(g)...)
+	}
 	narrow := a.QsaIndexerDtype == "fp8_e4m3"
 	if narrow && !qwen4 {
 		return &NotLowered{Name: "qsa_indexer_dtype=" + a.QsaIndexerDtype + " for " + g.Global.Architecture, Issue: issueLower}

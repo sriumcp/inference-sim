@@ -228,6 +228,7 @@ func Set(nccl rules.Rule) rules.Set {
 		RowTritonEW: byKind("triton.elementwise[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemReduction:   tagged(rules.Fixed(norm.KernelRowNorm)),
 			dispatch.ProblemElementwise: kvStore,
+			dispatch.ProblemScan:        tagged(untagged), // a sparse prefill's index lists
 			dispatch.ProblemCopy:        rules.Fixed(motifs.KernelH2D),
 		}),
 		RowTileLang:     tagged(rules.Fixed(motifs.KernelStream)),

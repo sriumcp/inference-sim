@@ -176,6 +176,9 @@ const (
 	FirstBlock = 1
 	// SeparateMix, its Shape.Heads: the post-mix and the pre-mix stay two launches whatever the tokens.
 	SeparateMix = 2
+	// FusedMix, its Shape.Heads: the post-mix and the pre-mix are one launch up to 32 tokens (SGLang's fma_token_threshold,
+	// kernels/ops/layernorm/mhc.py mhc_fused_post_pre); without it up to 16 (vLLM's).
+	FusedMix = 3
 	// NormFused, its Shape.Window: the next RMSNorm runs inside the big fuse.
 	NormFused = 1
 )
@@ -301,6 +304,10 @@ const (
 // TokenRows is the Shape.KVHeads of a sparse indexer, sparse attention or sparse metadata entry whose rows are the step's
 // new tokens, whichever request brings them.
 const TokenRows = 1
+
+// PromptRows is that Shape.KVHeads where only decodes and verifies are such rows: a prompt attends on FlashMLA's sparse prefill,
+// over its keys gathered and dequantized once for all its rows, and a lone long one is scored the same way (SGLang from v0.5.15).
+const PromptRows = 3
 
 // TritonCache is the Shape.M of a compressor entry and the Shape.KVHeads of a sparse attention entry whose engine compresses
 // and gathers DeepSeek-V4's KV cache with Triton kernels (vLLM up to v0.21; from v0.22 they are CuTe DSL's).
