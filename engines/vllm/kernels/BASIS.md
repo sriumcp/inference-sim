@@ -118,3 +118,15 @@ vllm@3b3ffc977c, H100 and H200, bf16 and MXFP8 checkpoints. What the source does
   model for these kernels (`msa_ops`), not a measurement of a checkpoint.
 - The CuTe DSL experts run the autotuner's tactic, taken as Nemotron-H's are above.
 - Weights in host memory (`cpu_offload_gb`) and vLLM's Triton attention in the first layers are refused, not priced.
+
+## MiniMax-M3.1-Flash with NVFP4 caches and its DSpark drafter, on compute capability 10
+
+vllm@3b3ffc977c, B200, B300 and GB200. The packed caches run the MSA kernels already counted for SGLang's M3.1 (`csa.blockSparse`
+over NVFP4). What the source does not settle, or is priced in parts:
+
+- The epilogue fused to the first projection from 512 tokens, the experts' last kernel folded in the next norm up to 32
+  tokens and the fused dense and shared MLP above 256 tokens are priced as the launches they replace.
+- The decode's per-step plans of the block selection are not priced; the Python at the attention's break is the fp8 path's.
+- The drafter's attention is FlashAttention 4's CuTe kernel in fp8, with the counts of the same kernel on compute capability 9.0
+  but the tile of 10 (128x128).
+- Drafter attention on FLASHINFER_TS and a drafter cache in the target's NVFP4 are refused, not priced.

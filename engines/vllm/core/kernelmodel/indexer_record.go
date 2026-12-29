@@ -26,6 +26,8 @@ import (
 // common/ops/index_topk.py:129-133 and :385-403@3b3ffc97), 128 bytes. The kernel prices the cache at the graph's entry, so it is handed a graph whose
 // entry is 128.
 //
+// nvfp4 packs the key in m3PackedKeyBytes.
+//
 // Only a graph that states the default record for the key (2 bytes a head_dim element) is
 // lowered; any other entry is left as stated and m3IndexerElemBytes refuses the dtype by name.
 //
@@ -68,11 +70,15 @@ func lowerIndexerKV(g *model.Graph, dtype string) *model.Graph {
 			return r, ok
 		})
 	}
-	if dtype != "fp8" && dtype != "fp8_e4m3" {
+	if dtype != "fp8" && dtype != "fp8_e4m3" && (dtype != "nvfp4" || g.Global.Architecture != archMiniMaxM3) {
 		return g
 	}
 	return withIndexRecord(g, func(n model.Node, c model.Cache) (int, bool) {
-		return n.HeadDim, c.Owned && n.Op == model.OpAttention && n.AttentionKind == model.AttentionGQA &&
+		b := n.HeadDim
+		if dtype == "nvfp4" {
+			b = m3PackedKeyBytes(b)
+		}
+		return b, c.Owned && n.Op == model.OpAttention && n.AttentionKind == model.AttentionGQA &&
 			n.HeadDim > 0 && c.BytesPerEntry == 2*n.HeadDim
 	})
 }

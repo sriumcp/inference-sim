@@ -124,12 +124,15 @@ func TestLoweringTheIndexerRecordLeavesTheGivenGraphAlone(t *testing.T) {
 }
 
 // vLLM's MiniMax M3 indexer cache accepts nvfp4 (vllm/models/minimax_m3/common/indexer.py:139-142
-// @3b3ffc97, vLLM commit dbd49af222), whose packed keys BLIS does not model: it is refused as not
-// modelled, not as a dtype vLLM refuses, and a dtype vLLM refuses names nvfp4 among the accepted.
-func TestMiniMaxM3NVFP4IndexerIsRefusedAsNotModelled(t *testing.T) {
+// @3b3ffc97, vLLM commit dbd49af222), whose keys take 72 packed bytes: an entry the graph states otherwise is refused
+// rather than sized one way and priced another, and a dtype vLLM refuses names nvfp4 among the accepted.
+func TestMiniMaxM3NVFP4IndexerTakesPackedKeysAlone(t *testing.T) {
+	if b, err := m3IndexerElemBytes("nvfp4", model.Cache{Name: "index", BytesPerEntry: 72}, 128); err != nil || b != 1 {
+		t.Errorf("nvfp4 over 72 bytes a key: %d, %v, want one byte an element", b, err)
+	}
 	c := model.Cache{Name: "index", BytesPerEntry: 256}
-	if _, err := m3IndexerElemBytes("nvfp4", c, 128); err == nil || !strings.Contains(err.Error(), "accepts it, but") {
-		t.Errorf("nvfp4: %v, want refused as not modelled", err)
+	if _, err := m3IndexerElemBytes("nvfp4", c, 128); err == nil || !strings.Contains(err.Error(), "stores 72 bytes a key") {
+		t.Errorf("nvfp4 over 256 bytes a key: %v, want refused as priced otherwise", err)
 	}
 	if _, err := m3IndexerElemBytes("mxfp4", c, 128); err == nil || !strings.Contains(err.Error(), "or 'nvfp4'") {
 		t.Errorf("mxfp4: %v, want vLLM's refusal naming nvfp4 among the accepted", err)

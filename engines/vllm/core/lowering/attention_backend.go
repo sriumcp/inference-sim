@@ -545,6 +545,16 @@ func resolveAttentionBackends(in Input, eng vllmsettings.Settings, g *model.Grap
 		if gr.drafter {
 			who = "the drafter's"
 		}
+		if gr.drafter && gr.holder.Global.Architecture == archM3DSpark {
+			ks, err := m3DraftAttention(gr.kinds, gr.backend, gr.field, cap)
+			if err != nil {
+				return nil, err
+			}
+			for _, k := range ks {
+				record(k, who)
+			}
+			continue
+		}
 		v4 := deepseekV4Family(gr.holder)
 		selectorSparse := selectorSparseMLA(gr.holder)
 		modelled := modelledAttentionBackends

@@ -88,7 +88,7 @@ func TestMiniMaxM3OnHopperRunsMarlinByDefault(t *testing.T) {
 // THEN it is refused, naming what is lowered.
 func TestMiniMaxM3OnHopperRefusesWhatWasNotRead(t *testing.T) {
 	for name, c := range map[string]struct{ model, engine, want string }{
-		"another build":       {"minimax-m3-mxfp8", "", "minimax-m3-v0.24"},
+		"another build":       {"minimax-m3-mxfp8", ", vllm_build: minimax-m3-0618", "minimax-m3-v0.24"},
 		"NVFP4 experts":       {"minimax-m3-nvfp4", m3v024, "NVFP4"},
 		"the TRT-LLM kernels": {"minimax-m3-mxfp8", m3v024 + ", moe_backend: flashinfer_trtllm", "flashinfer_trtllm"},
 	} {

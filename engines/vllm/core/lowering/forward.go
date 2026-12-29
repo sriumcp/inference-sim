@@ -326,6 +326,9 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		if g.Global.Architecture == enginefacts.ArchDeepseekV41 {
 			context, drafter = func() error { return dsv41DraftContext(f, p, g) }, func() error { return dsv41Drafter(f, p, g) }
 		}
+		if draft != nil && draft.Global.Architecture == archM3DSpark {
+			context, drafter = func() error { return m3DraftContext(f, p, draft) }, func() error { return m3Drafter(f, p, draft) }
+		}
 		if g.Global.Architecture == nemotronHArchitecture && draft == nil {
 			context, drafter = func() error { return nemotronHDraftContext(f, p, g) }, func() error { return nemotronHDrafter(f, g) }
 		}

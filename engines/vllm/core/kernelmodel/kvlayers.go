@@ -370,6 +370,7 @@ func kvLayersRead(g *model.Graph, pool deployment.Pool, engine engineconfig.Engi
 						return nil, fmt.Errorf("layer kind %s: %w", id, err)
 					}
 					r.Spec, r.NumKVHeads, r.ElemBytes = "indexer", 1, b
+					r.HeadSize = c.BytesPerEntry / b
 				default:
 					return nil, fmt.Errorf("layer kind %s: its %s cache is not mapped to a KV cache spec", id, c.Kind)
 				}
@@ -461,6 +462,7 @@ func kvLayersRead(g *model.Graph, pool deployment.Pool, engine engineconfig.Engi
 							return nil, fmt.Errorf("drafter layer kind %s: %w", id, err)
 						}
 						r.Spec, r.NumKVHeads, r.ElemBytes = "indexer", 1, b
+						r.HeadSize = c.BytesPerEntry / b
 					default:
 						return nil, fmt.Errorf("drafter layer kind %s states a %s cache, which is not mapped to a KV cache spec", id, c.Kind)
 					}
@@ -485,6 +487,11 @@ func kvLayersRead(g *model.Graph, pool deployment.Pool, engine engineconfig.Engi
 					runs = append(runs, r)
 				}
 			}
+		}
+	}
+	if g.Global.Architecture == archMiniMaxM3 {
+		if err := m3PageBytes(runs, engine, ds.cacheDType); err != nil {
+			return nil, err
 		}
 	}
 	switch {
@@ -575,11 +582,11 @@ func mlaLatent(r *KVLayerRun, n model.Node, hybridMLA bool) {
 // dtype, attention_config.indexer_kv_dtype, not the cache dtype: "auto" (or unstated) is the
 // model's default, bf16 (vllm/models/minimax_m3/nvidia/model.py:959-963@3b3ffc97), and the
 // indexer refuses every dtype but bf16, fp8/fp8_e4m3 and nvfp4 (vllm/models/minimax_m3/common/
-// indexer.py:135-148@3b3ffc97). nvfp4 (vLLM commit dbd49af222) packs head_dim/2 + head_dim/16
-// bytes a key and runs on SM10x alone (vllm/config/attention.py:108-114@3b3ffc97); it is not
-// modelled and is refused by name. The latency kernel prices the cache as the catalog graph states
-// it, the model's default entry (c.BytesPerEntry, one key of head_dim elements), so a stated dtype
-// whose entry differs from it is refused by name rather than sized one way and priced another.
+// indexer.py:135-148@3b3ffc97). nvfp4 (vLLM commit dbd49af222) packs a key in head_dim/2 + head_dim/16
+// uint8 (m3PackedKeyBytes), which is then the head size of an element of one byte; it runs on SM10x alone
+// (vllm/config/attention.py:108-114@3b3ffc97), which the forward's lowering holds it to. The latency kernel prices
+// the cache as the graph it is handed states it (c.BytesPerEntry, lowerIndexerKV's record), so a stated dtype whose
+// entry differs from it is refused by name rather than sized one way and priced another.
 func m3IndexerElemBytes(dtype string, c model.Cache, headDim int) (int, error) {
 	elem := 0
 	switch dtype {
@@ -588,8 +595,7 @@ func m3IndexerElemBytes(dtype string, c model.Cache, headDim int) (int, error) {
 	case "fp8", "fp8_e4m3":
 		elem = 1
 	case "nvfp4":
-		return 0, fmt.Errorf("indexer_kv_dtype=%q: vLLM's MiniMax M3 indexer cache accepts it, but its packed NVFP4 "+
-			"keys are not modelled (https://github.com/inference-sim/inference-sim/issues/2629)", dtype)
+		elem, headDim = 1, m3PackedKeyBytes(headDim)
 	default:
 		return 0, fmt.Errorf("indexer_kv_dtype=%q is not supported by the MiniMax M3 indexer cache (only 'bf16', "+
 			"'fp8'/'fp8_e4m3' or 'nvfp4'; https://github.com/inference-sim/inference-sim/issues/2629)", dtype)

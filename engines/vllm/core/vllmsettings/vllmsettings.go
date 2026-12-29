@@ -202,6 +202,11 @@ type Speculative struct {
 	EnableAdaptiveVerification bool
 	// AttentionBackend is speculative_config.attention_backend, "" when unstated.
 	AttentionBackend string
+	// KVCacheDType is speculative_config.kv_cache_dtype, "" when unstated: the drafter then has the target's.
+	KVCacheDType string
+	// Probabilistic is a draft_sample_method of "probabilistic": the drafter draws each token and keeps the logits it drew
+	// from, which the verification reads.
+	Probabilistic bool
 }
 
 // EngramConfig is where an Engram table lives. Each nil field is the engine's default.
@@ -374,7 +379,8 @@ func Of(e engineconfig.Engine) Settings {
 			// (vllm/config/speculative.py:629@3b3ffc97).
 			EnableAdaptiveVerification: e.Speculative.EnableAdaptiveVerification != nil &&
 				*e.Speculative.EnableAdaptiveVerification,
-			AttentionBackend: e.Speculative.AttentionBackend}
+			AttentionBackend: e.Speculative.AttentionBackend, KVCacheDType: e.Speculative.KVCacheDType,
+			Probabilistic: e.Speculative.DraftSampleMethod == "probabilistic"}
 	}
 	if e.AdditionalConfig != nil {
 		s.DecodeBackend = e.AdditionalConfig.DecodeBackend

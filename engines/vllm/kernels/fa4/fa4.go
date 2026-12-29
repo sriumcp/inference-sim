@@ -49,10 +49,18 @@ type Call struct {
 // Choose is _fa4_call: the call of longest query maxq and key maxk rows over b requests, at heads
 // hq/hkv, head dim d, window w (0: none), on an fp8 cache, over sms SMs.
 func Choose(maxq, maxk, b, hq, hkv, d, w, sms int64) Call {
+	return choose(maxq, maxk, b, hq, hkv, d, w, sms, false)
+}
+
+// choose is Choose, or on compute capability 10 its choice for an equal head dim: tiles of 128x128, and a query in fp8 at every
+// head size (flash_attn/cute/config.py select_initial_fwd_tile, select_fwd_config; attention.py:512-529@3b3ffc97).
+func choose(maxq, maxk, b, hq, hkv, d, w, sms int64, sm100 bool) Call {
 	g := hq / hkv
-	c := Call{Native: NativeFP8HeadSizes[d], Pack: g > 1}
+	c := Call{Native: sm100 || NativeFP8HeadSizes[d], Pack: g > 1}
 	c.Local = w > 0 && maxk > w
 	switch {
+	case sm100:
+		c.TM, c.TN = 128, 128
 	case c.Native && maxq*g <= 64:
 		c.TM, c.TN = 64, 64
 	case c.Native:
@@ -102,7 +110,7 @@ func Rule(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 	if s.In.Bits() != 8 {
 		return dispatch.KernelChoice{}, fmt.Errorf("fa4: a %d-bit cache (the bf16 cache runs an FA3/FA4 mix, not lowered)", s.In.Bits())
 	}
-	c := Choose(maxq, maxk, b, hq, hkv, s.N, motifs.Window(s), int64(q.Ctx.SMs))
+	c := choose(maxq, maxk, b, hq, hkv, s.N, motifs.Window(s), int64(q.Ctx.SMs), q.Ctx.Capability == 10)
 	var a uint8
 	if c.Pack {
 		a |= motifs.FA4Pack

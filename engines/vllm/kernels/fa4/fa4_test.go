@@ -44,3 +44,18 @@ func TestChooseLaws(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN the same call on compute capability 10 (flash_attn/cute/config.py select_initial_fwd_tile)
+// WHEN the drafter of MiniMax-M3.1-Flash verifies few or many query rows over an fp8 cache
+// THEN it runs tiles of 128x128 and reads its queries in fp8 at every length, where compute capability 9.0 takes smaller ones.
+func TestComputeCapability10TakesOneTile(t *testing.T) {
+	for _, q := range []int64{7, 8192} {
+		c := choose(q, 4110, 4, 16, 1, 128, 4103, 148, true)
+		if c.TM != 128 || c.TN != 128 || !c.Native || !c.Local || c.Splits < 1 || c.Splits > 34 {
+			t.Errorf("%d rows: %+v", q, c)
+		}
+	}
+	if c := choose(1, 4110, 4, 16, 1, 128, 4103, 148, false); c.TM == 128 && c.TN == 128 {
+		t.Errorf("compute capability 9.0: %+v", c)
+	}
+}

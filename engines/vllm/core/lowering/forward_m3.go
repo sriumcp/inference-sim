@@ -97,8 +97,14 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	if f.kvBytes == 1 {
 		cache, cacheDtype, cacheBytes = fp8CacheFormat, plan.DtypeFP8, 1
 	}
+	packed, err := f.m3Packed(kind, hq, hk)
+	if err != nil {
+		return err
+	}
 	kernels := shapeflag.ScoreBuffer | shapeflag.TritonDecode
-	if hopper {
+	if packed {
+		kernels, cacheDtype = m3PackedKernels, plan.DtypeNVFP4
+	} else if hopper {
 		kernels = shapeflag.TritonBlocks
 	} else if june11 {
 		kernels = shapeflag.TritonScore | shapeflag.TritonDecode
@@ -114,8 +120,13 @@ func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			}
 		}
 		entry(i, plan.RoleLinear, dense, plan.PrimitiveShape{N: w, K: H, Format: mxfp8Format}, false, false)
-		entry(i, plan.RoleTokenStream, rowLamportQK, plan.PrimitiveShape{N: w, K: 2 * w, M: 2*w + 2*hk*d*cacheBytes + 2*d, Heads: 8, KVHeads: 1}, false, false)
-		if kernels&shapeflag.ScoreBuffer != 0 && !hopper && !old && !f.scoresFilled {
+		written := 2*w + 2*hk*d*cacheBytes + 2*d
+		if packed {
+			key = packedBytes(d)
+			written = (hq+hk)*d + (2*hk+1)*key // the queries in fp8, the rest packed (write_qkv is false)
+		}
+		entry(i, plan.RoleTokenStream, rowLamportQK, plan.PrimitiveShape{N: w, K: 2 * w, M: written, Heads: 8, KVHeads: 1}, false, false)
+		if kernels&shapeflag.ScoreBuffer != 0 && !hopper && !old && !packed && !f.scoresFilled {
 			f.scoresFilled = true
 			kernels |= shapeflag.FillsBuffer // indexer_msa.py MiniMaxM3IndexerMSAMetadataBuilder.build, once a step
 		}

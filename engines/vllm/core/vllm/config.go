@@ -859,9 +859,13 @@ var unreadSettings = []unreadSetting{
 	{"custom_ops", "compilation_config.custom_ops", issueSim + "2627", func(e engineconfig.Engine) bool { return len(e.CustomOps) > 0 }},
 	// SpeculativeConfig.kv_cache_dtype: None, the draft keeps the target's layout
 	// (vllm/config/speculative.py:513@3b3ffc97). A stated "auto" is a value, not None: it overrides
-	// the draft's cache_config.cache_dtype (:437), so it differs from the default.
+	// the draft's cache_config.cache_dtype (:437), so it differs from the default. The cost model reads it for the one
+	// drafter it sizes and prices the cache of (kernelmodel's m3PageBytes, core/lowering's m3Drafter).
 	{"speculative.kv_cache_dtype", "speculative_config.kv_cache_dtype", issueSim + "2627",
-		func(e engineconfig.Engine) bool { return e.Speculative != nil && e.Speculative.KVCacheDType != "" }},
+		func(e engineconfig.Engine) bool {
+			s := e.Speculative
+			return s != nil && s.KVCacheDType != "" && s.DraftModel != "minimax-m3.1-flash-dspark"
+		}},
 	// SpeculativeConfig.rejection_sample_method: "standard" (vllm/config/speculative.py:606@3b3ffc97).
 	// Only "synthetic" fixes the acceptance length (:609-626). It is accepted with
 	// synthetic_acceptance_length, the run's supplied acceptance profile, which vLLM resolves to the
