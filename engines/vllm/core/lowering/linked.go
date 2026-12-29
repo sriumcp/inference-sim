@@ -26,7 +26,7 @@ func endsOf(l *plan.LoweredLayer, build engineconfig.Runs, blackwell bool) plan.
 		return plan.LaunchEnds{First: on, Last: on}
 	case rowTritonEW: // MiniMax-M3's decode: index_topk.py scores unless the library does, sparse_attn.py merges last, both with launch_pdl
 		if l.Role == plan.RoleBlockSparseAttention {
-			decode := l.Shape.M&shapeflag.TritonDecode != 0 || l.Shape.M == shapeflag.TritonBlocks
+			decode := l.Shape.M&shapeflag.TritonDecode != 0 || l.Shape.M&^shapeflag.TritonTiled == shapeflag.TritonBlocks
 			scored := l.Shape.M&^(shapeflag.TritonDecode|shapeflag.FillsBuffer) == shapeflag.ScoreBuffer
 			return plan.LaunchEnds{First: decode && !scored, Last: decode}
 		}

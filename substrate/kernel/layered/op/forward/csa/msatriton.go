@@ -9,6 +9,7 @@ import (
 	"math/bits"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
@@ -80,11 +81,17 @@ type tritonBlocks struct {
 	cache       int64 // facts.CacheFP8, or 0 for bf16
 	index       int64 // facts.IndexFP8, or 0 for bf16
 	maxContext  int64
+	// The grids the decode launchers aim for, and whether the prompt's launchers are msatiled.go's.
+	scoreGrid, topkGrid int64
+	tiled               bool
 }
 
 func newTritonBlocks(o *forward.Lowerer, l *plan.LoweredLayer, r facts.RowID, g uint32) (tritonBlocks, error) {
 	hq, hk, d, top := int64(l.Shape.Heads), int64(l.Shape.KVHeads), int64(l.Shape.HeadDim), int64(l.Shape.Window)
-	b := tritonBlocks{r: r, g: g, hq: hq, hk: hk, top: top, key: int64(l.Shape.K), maxContext: int64(o.Plan.MaxContext)}
+	b := tritonBlocks{r: r, g: g, hq: hq, hk: hk, top: top, key: int64(l.Shape.K), maxContext: int64(o.Plan.MaxContext), scoreGrid: scoreGrid, topkGrid: topkGrid}
+	if b.tiled = l.Shape.M&shapeflag.TritonTiled != 0; b.tiled {
+		b.scoreGrid, b.topkGrid = wideScoreGrid, wideTopKGrid
+	}
 	switch l.Shape.Dtype {
 	case plan.DtypeBF16:
 		b.entry = 4 * hk * d
@@ -118,7 +125,7 @@ func (b *tritonBlocks) run(dst []op.Problem, k facts.KernelID, one, two, ctas, s
 // score is the decode rows' index scores: reqs requests at their mean context.
 func (b *tritonBlocks) score(dst []op.Problem, reqs, rows, ctx int64) []op.Problem {
 	blocks := decodeBlocks(ctx, reqs)
-	part := cdiv(blocks, splits(scoreChunks, scoreGrid, reqs))
+	part := cdiv(blocks, splits(scoreChunks, b.scoreGrid, reqs))
 	return b.run(dst, mcsa.KernelTritonScoreDecode, b.hk, nextPow2(rows/reqs)|b.index, reqs*cdiv(blocks, part), reqs*blocks, part, ctx*b.key, false)
 }
 
@@ -130,7 +137,7 @@ func (b *tritonBlocks) choose(dst []op.Problem, reqs, rows, ctx int64) []op.Prob
 	if m := cdiv(b.maxContext, keyBlock); b.g != 0 && m > longest {
 		longest = m
 	}
-	chunks := splits(topkChunks, topkGrid, rows*b.hk)
+	chunks := splits(topkChunks, b.topkGrid, rows*b.hk)
 	part := cdiv(longest, chunks)
 	steps := blocks/part*cdiv(part, mcsa.TritonTopKTile) + cdiv(blocks%part, mcsa.TritonTopKTile)
 	dst = b.run(dst, mcsa.KernelTritonTopKPartial, mcsa.TritonTopKTile, 0, rows*b.hk*chunks, rows*b.hk*steps, cdiv(min(part, blocks), mcsa.TritonTopKTile), 0, true)
@@ -166,11 +173,14 @@ func blockTriton(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, r facts.
 	if err != nil {
 		return dst, err
 	}
-	reqs, rows, ctx, sp, _ := blockRows(s, b.top)
+	reqs, rows, ctx, sp, lists := blockRows(s, b.top)
 	if rows > 0 {
 		dst = b.score(dst, reqs, rows, ctx)
 		dst = b.choose(dst, reqs, rows, ctx)
 		dst = b.attend(dst, reqs, rows, ctx)
+	}
+	if sp.Tokens > 0 && b.tiled {
+		return b.prefillTiled(l, s, &sp, lists, dst), nil
 	}
 	if sp.Tokens > 0 {
 		if l.Shape.Dtype != plan.DtypeBF16 {

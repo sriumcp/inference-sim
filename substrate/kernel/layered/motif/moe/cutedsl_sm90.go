@@ -28,7 +28,8 @@ import (
 const (
 	// KernelCDSort is moe_sort. Shape: M tokens, Batch top_k, Groups the experts, EPFlags; FlagGraph.
 	KernelCDSort facts.KernelID = 31
-	// KernelCDGroupedBF16 is one contiguous grouped GEMM: the first product with FlagNonGated, the second with FlagDown.
+	// KernelCDGroupedBF16 is one contiguous grouped GEMM: the first product with FlagNonGated, or with FlagClampedGLU where the
+	// activation takes the two halves of its N features (up and gate interleaved by 32), the second with FlagDown.
 	// Shape as KernelFIGroupedBF16's. Instance: Tile (token tile, feature tile, 64).
 	KernelCDGroupedBF16 facts.KernelID = 32
 )
@@ -40,6 +41,7 @@ const (
 	cdSortOps       = 4    // per routed id: load, the count's atomic, the position, the store
 	cdSortMaps      = 3    // per routed id: the id read, the two maps written
 	cdConsumerRows  = 64   // rows of one wgmma of the products
+	sigmoidSFU      = 2    // an exponential and a reciprocal per activated element
 )
 
 // CDSort is KernelCDSort.
@@ -69,7 +71,8 @@ func CDGroupedBF16(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Ker
 		return dst, err
 	}
 	bm, bn := int64(inst.Tile[0]), int64(inst.Tile[1])
-	gather := s.Flags&FlagNonGated != 0
+	gated := s.Flags&FlagClampedGLU != 0
+	gather := gated || s.Flags&FlagNonGated != 0
 	if bm <= 0 || bn <= 0 || s.N <= 0 || s.K <= 0 || s.In.Bits() != 16 || gather == (s.Flags&FlagDown != 0) {
 		return dst, fmt.Errorf("flashinfer cute dsl moe gemm: instance %+v, shape %+v", inst, s)
 	}
@@ -80,13 +83,20 @@ func CDGroupedBF16(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Ker
 	if gather {
 		rows = min(rows, f64(c.t))
 	}
-	hbm := times(c.nAct*n*k, bf16) + times(rows, s.K*bf16) + times(c.pairs, s.N*bf16)
-	l2 := nTiles*times(c.pairs, s.K*bf16) + times(tiles*nTiles*f64(bn)*k, bf16) + times(c.pairs, s.N*bf16)
+	out, ops := s.N, int64(reluSqOps)
+	if gated {
+		out, ops = s.N/2, clampedGLUOps
+	}
+	hbm := times(c.nAct*n*k, bf16) + times(rows, s.K*bf16) + times(c.pairs, out*bf16)
+	l2 := nTiles*times(c.pairs, s.K*bf16) + times(tiles*nTiles*f64(bn)*k, bf16) + times(c.pairs, out*bf16)
 	w := motif.NewWork()
 	w.Grid, w.Units, w.Occ = min(work, f64(int64(max(env.SMs, 1)))), work, 1
 	w.TCBF16 = tiles * f64(bm) * nTiles * f64(bn*fiOpsPerMAC) * k / work
 	if gather {
-		w.CC = times(c.pairs*n, reluSqOps) / work
+		w.CC = times(c.pairs*f64(out), ops) / work
+	}
+	if gated {
+		w.SFU = times(c.pairs*f64(out), sigmoidSFU) / work
 	}
 	w.HBM, w.L2 = hbm, max(l2, hbm)
 	w.Dep = 2

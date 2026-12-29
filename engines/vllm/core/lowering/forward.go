@@ -243,7 +243,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		eagerMin = int(p.Graphs.Ceiling) + 1
 	}
 	f := &forwardBuilder{entry: entry, H: H, tp: tp, ep: max(ep, 1), eng: eng, build: build, extra: extra, eagerMin: eagerMin, mxfp4: mxfp4Library(p.MoE.Experts),
-		arch: arch, kvBytes: p.Cache.ElementBytes, last: func() *plan.LoweredLayer {
+		arch: arch, kvBytes: p.Cache.ElementBytes, weights: g.Global.WeightDType, last: func() *plan.LoweredLayer {
 			if len(*into) == 0 {
 				return nil
 			}

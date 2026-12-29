@@ -250,6 +250,11 @@ const TritonDecode = 1 << 2
 // step for all of them.
 const FillsBuffer = 1 << 3
 
+// TritonTiled is added to TritonBlocks where the launchers split the blocks over the grids vLLM gives them from 3b3ffc97 on
+// (common/ops/index_topk.py) and a prompt's rows attend in tiles of 16, each over the union of its rows' blocks
+// (nvidia/ops/sparse_prefill.py).
+const TritonTiled = 1 << 4
+
 // The variants of a selectedAttention entry (its Shape.Window) for the rows that attend pages.
 const (
 	// SelectFused: one kernel stores the new keys and values and gathers each row's selected ones, which a paged kernel reads.

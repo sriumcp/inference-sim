@@ -179,12 +179,17 @@ func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k,
 // (fused_moe/oracle/unquantized.py).
 var FICuteDSL = Row{"flashinfer", "cute_dsl_fused_moe_bf16[cute-dsl]"}
 
-// ficuteDSL is that backend over bf16 weights with a non-gated activation: the router's top-k, then moe_sort, the gathering
+// ficuteDSL is that backend over bf16 weights with a non-gated activation or the clamped SwiGLU, whose first product has both
+// halves (swigluoai_uninterleave, interleaved when the weights are loaded): the router's top-k, then moe_sort, the gathering
 // w13 GEMM with the activation inside, the w2 GEMM and moe_unpermute (motif/moe/cutedsl_sm90.go). No row is expanded and no
 // launch activates. Entry Shape: as ficutlass's.
 func ficuteDSL(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
 	ep := max(int64(l.Shape.KVHeads), 1)
-	if l.Shape.Format != BF16 || l.Shape.HeadDim != shapeflag.ActivationNonGated || l.Shape.Heads != shapeflag.ScoringSigmoidBias ||
+	up, act := n, mm.FlagNonGated
+	if l.Shape.HeadDim == shapeflag.ActivationClampedGLU {
+		up, act = 2*n, mm.FlagClampedGLU
+	}
+	if l.Shape.Format != BF16 || l.Shape.HeadDim != shapeflag.ActivationNonGated && (l.Shape.HeadDim != shapeflag.ActivationClampedGLU || n%32 != 0) || l.Shape.Heads != shapeflag.ScoringSigmoidBias ||
 		n%8 != 0 || h%8 != 0 || e%ep != 0 || !mm.EPWidthOK(ep) {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): intermediate %d, hidden %d, %d experts over %d ranks, "+
 			"weight format %+v, activation %d, scoring %d are not lowered on %s", l.Layer, n, h, e, ep, l.Shape.Format, l.Shape.HeadDim, l.Shape.Heads, FICuteDSL.Variant)
@@ -206,7 +211,7 @@ func ficuteDSL(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, 
 	return append(dst,
 		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: plan.DtypeFP32, Flags: g | mm.FlagBias}),
 		problem(row, dispatch.ProblemScan, sh(0, 0, 0)),
-		gemm(n, h, mm.FlagNonGated),
+		gemm(up, h, act),
 		gemm(h, n, mm.FlagDown),
 		problem(row, dispatch.ProblemReduction, sh(h, 0, 0))), nil
 }

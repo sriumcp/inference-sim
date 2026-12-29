@@ -59,12 +59,16 @@ var m3EagerHost = ehSum(ehMod, ehLin, ehLin, ehLin, ehLin, ehCop, ehV(22), ehMoE
 // piecewise graphs and inside the full graph of a uniform decode (compilation/breakable_cudagraph.py eager_break_during_capture); the output projection; the two all-reduces, each fused with the next normalization; an
 // fp32 gate; the routed experts on FlashInfer's TRT-LLM kernels; and the shared expert. The first three layers have
 // ordinary attention and a dense MLP. The linears are MXFP8 in both checkpoints; the experts are MXFP8 or NVFP4.
+// Compute capability 9.0 at the pin is minimaxM3HopperLayer (forward_m3_sm90.go).
 //
 // On compute capability 9.0 (read at 93d8f834) the layer is the same but for the kernels: the linears run Marlin's dense GEMM
 // (kernels/linear: the CuTe DSL and FlashInfer MXFP8 kernels need compute capability 10), the block-sparse attention and its index
 // Triton kernels (common/sparse_attention.py select_main_impl_cls, common/indexer.py select_indexer_impl_cls), the first
 // layers' attention FlashAttention 3 (platforms/cuda.py _get_backend_priorities) and the experts Marlin's grouped GEMM.
 func minimaxM3Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
+	if f.arch == "sm_90a" && f.eng.VLLMBuild == "" {
+		return minimaxM3HopperLayer(f, i, kind)
+	}
 	june11, june18 := f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3June11, f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3June18
 	v024 := june11 || f.eng.VLLMBuild == engineconfig.BuildMiniMaxM3v024
 	old := v024 || june18

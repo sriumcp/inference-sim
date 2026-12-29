@@ -48,6 +48,8 @@ type forwardBuilder struct {
 	// arch is the rows' target architecture and kvBytes the KV cache's element bytes (plan.Cache).
 	arch    string
 	kvBytes float64
+	// weights is the graph's weight type, which a node that states none has.
+	weights model.DType
 	// eagerAttention, when a layer sets it, replaces hostEagerAttention (the FA pair) in the plan's
 	// host actions: the backend's own count of an attention layer's split operations.
 	// scoresFilled is that a layer carries the step's fill of MiniMax-M3's index-score buffer.

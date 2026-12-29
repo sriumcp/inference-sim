@@ -107,3 +107,14 @@ vllm@3b3ffc977c, H200, the FP8 checkpoint under expert parallelism. What the sou
   outside the captured graph's kernel links, like FlashInfer CUTLASS's.
 - The router at 16 tokens or fewer and the latent projections are priced on the cuBLAS rows.
 - A prefix-cache checkpoint is placed without the hash lookahead beyond one token; mixed verify widths run at the widest.
+
+## MiniMax-M3 on compute capability 9.0 (Triton indexer and attention, FlashInfer's gated bf16 experts)
+
+vllm@3b3ffc977c, H100 and H200, bf16 and MXFP8 checkpoints. What the source does not settle:
+
+- The Triton kernels' instruction counts are those compiled for the same programs at 93d8f834, with the pin's grids; the tiled
+  prompt attention's tile loop (`nvidia/ops/sparse_prefill.py`) uses the decode kernel's counts an element. Unverified.
+- The blocks a tile of 16 prompt rows attends to are the union of its rows' top 16. Its size follows FlashInfer's own union
+  model for these kernels (`msa_ops`), not a measurement of a checkpoint.
+- The CuTe DSL experts run the autotuner's tactic, taken as Nemotron-H's are above.
+- Weights in host memory (`cpu_offload_gb`) and vLLM's Triton attention in the first layers are refused, not priced.
