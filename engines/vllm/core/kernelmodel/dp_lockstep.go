@@ -23,6 +23,9 @@ type graphResolver interface {
 type dpPadding struct {
 	// ceiling is the cudagraph capture ceiling in tokens; 0 when the layout runs eagerly.
 	ceiling int
+	// sizes are the captured graphs' sizes, ascending, in rows of per tokens: every rank runs in the graph that holds the widest.
+	sizes []int
+	per   int
 	// decodeOnly is whether only uniform decode steps run under a graph (FULL_DECODE_ONLY:
 	// every other step runs with none, so a mixed group step is not padded).
 	decodeOnly bool
@@ -55,7 +58,25 @@ func dpPaddingOf(k kernel.Kernel, specTokens int) (dpPadding, error) {
 			"capture ceiling %d; lockstep data-parallel padding cannot be priced", decode, other, p.ceiling)
 	}
 	p.decodeOnly = other == "NONE"
+	if c, ok := k.(captureSizer); ok {
+		p.sizes, p.per = c.CaptureSizes(), 1
+		if n := len(p.sizes); n > 0 && p.sizes[n-1] < p.ceiling && p.sizes[n-1]*p.dummyWidth >= p.ceiling {
+			p.per = p.dummyWidth // graphs captured by requests, each of the decode width
+		}
+	}
 	return p, nil
+}
+
+// graphed is the tokens of the smallest captured graph that holds a step of n: vLLM rounds a rank's step up to its graph before
+// the ranks agree on one width (gpu_model_runner.py _determine_batch_execution_and_padding, then dp_utils.py
+// _post_process_dp_padding), so the rows of every rank that reach the experts are the graph's.
+func (p dpPadding) graphed(n int) int {
+	for _, s := range p.sizes {
+		if s*p.per >= n {
+			return s * p.per
+		}
+	}
+	return n
 }
 
 // StepTimesAcrossDPOfShapes prices one lockstep step of a data-parallel group, each rank's
@@ -159,6 +180,9 @@ func (m *Model) lockstepBatches(ranks [][]ReqShape, totals []*kernel.DecodeTotal
 	}
 	m.padDrafters(kbs)
 	padded := m.pad.ceiling > 0 && maxTokens <= m.pad.ceiling && (!m.pad.decodeOnly || allDecode)
+	if padded {
+		maxTokens = m.pad.graphed(maxTokens)
+	}
 	groupTokens, realTokens := 0, 0
 	for i := range kbs {
 		if padded {
