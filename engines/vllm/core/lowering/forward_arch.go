@@ -202,10 +202,43 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	entry(i, plan.RoleExperts, moe, plan.PrimitiveShape{M: ex.TopK, N: ex.N / tp, K: H, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: mxfp4Format, Heads: library, HeadDim: activations}, false, false)
 	if padded > H && tp > 1 && (moe == rowMarlinMoE || f.build.PadsExperts) {
 		f.allReduceThenNorm(i, padded, H)
-		return nil
+	} else {
+		f.allReduceNorm(i, H)
 	}
-	f.allReduceNorm(i, H)
+	if moe == rowTRTLLMMoE && f.eagerMin > 0 {
+		entry(i, plan.RoleEagerHost, rowTritonEW, plan.PrimitiveShape{}, false, true)
+		if l := f.last(); l != nil {
+			l.EagerHost = &[]plan.HostTerm{{Count: gptOssEagerHost(f.build.PadsExperts, tp > 1), MinTokens: f.eagerMin}}
+		}
+	}
 	return nil
+}
+
+// gpt-oss's Python a layer on FlashInfer's TRT-LLM experts, which runs only in a step above the capture ceiling, net of a frame per launch, by code
+// analysis. The pieces it shares with MiniMax-M2's layer on FlashInfer's experts are that layer's counted ones (minimaxEagerEP).
+//   - gptOssEagerExperts (v0.20.2): moe_forward and the monolithic path below it (moe_runner.py _forward_impl, _apply_quant_method;
+//     modular_kernel.py FusedMoEKernelMonolithicImpl.apply) 95 frames, 3 operations, 51 views; the MXFP8 quantizer (no_dp_ep.py _quantize_input;
+//     mxfp8_e4m3_quantize allocates the values and the scales) 6, 2, 0; TrtLlmMxfp4ExpertsMonolithic.apply (the cast logits, the output) 24, 2, 0;
+//     FlashInfer's call with one tuner lookup, which allocates the ids and the weights (fused_moe/core.py) 75, 4, 28; the attention beyond the split
+//     pair 3, 0, 3.
+//   - gptOssEagerOlder: the releases whose quantization method calls FlashInfer itself (quantization/mxfp4.py apply, up to v0.16), with no runner, kernel or
+//     prepare step between: 65 frames and 2 operations fewer.
+//   - gptOssEagerReduces: the two all-reduces under tensor parallelism.
+var (
+	gptOssEagerExperts = plan.HostCount{Ops: 11, Views: 82, Frames: 203}
+	gptOssEagerOlder   = plan.HostCount{Ops: 9, Views: 48, Frames: 138}
+	gptOssEagerReduces = plan.HostCount{Ops: 2, Views: 44, Frames: 32}
+)
+
+func gptOssEagerHost(older, reduces bool) plan.HostCount {
+	n := gptOssEagerExperts
+	if older {
+		n = gptOssEagerOlder
+	}
+	if reduces {
+		n = n.Add(gptOssEagerReduces)
+	}
+	return n
 }
 
 // mxfp4HiddenAlign is what Marlin's and TRT-LLM's MXFP4 experts round the hidden size to (oracle/mxfp4.py
