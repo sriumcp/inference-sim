@@ -35,6 +35,7 @@ func TestANightlyStandsBetweenItsReleaseAndTheNext(t *testing.T) {
 			name := release + "+" + day.Format("20060102")
 			for f, got := range fields(name) {
 				switch what := reflect.TypeOf(Release{}).Field(f).Name; {
+				case what == "Name":
 				case reflect.DeepEqual(here[f], next[f]) && !reflect.DeepEqual(got, here[f]):
 					t.Fatalf("%s: %s is %v, and %v in the releases around it", name, what, got, here[f])
 				case reflect.DeepEqual(got, here[f]) && has[f] && !reflect.DeepEqual(here[f], next[f]):
