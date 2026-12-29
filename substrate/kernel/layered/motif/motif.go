@@ -203,6 +203,9 @@ type Shape struct {
 	// Busy is the busiest expert-parallel rank's load, stated as the tokens at which an evenly loaded rank
 	// would receive its rows (M or less, and 0: every rank evenly loaded). The step waits for that rank.
 	Busy int64
+	// Own is how many of M this rank reads itself, where the launch carries its rows to the experts and back
+	// (DeepGEMM's MegaMoE); 0 is the mean rank's share.
+	Own int64
 	// Linked is whether the problem's first launch is a dependent one behind the problem before it (plan.LoweredLayer.Linked).
 	Linked bool
 	// Within is whether the problem's first launch is a phase of the launch before it (motif.Work.Within).

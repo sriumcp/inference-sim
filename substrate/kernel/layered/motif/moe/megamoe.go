@@ -47,7 +47,13 @@ func megaMoE(s *motif.Shape, env *motif.Env, dst []motif.Work) ([]motif.Work, er
 	tiles, active, pairs := r.Tiles(rows), r.Active(), r.LocalPairs()
 	tileRows := min(r.Tiles(megaRows)*megaRows/tiles, float64(rows))
 	own := max(motifs.Ratio(r.T, ep), 1)
+	if s.Own > 0 {
+		own = float64(s.Own)
+	}
 	away := motifs.Ratio(ep-1, ep)
+	// A rank's link carries the picks of its own tokens one way and those of the group's on its experts the other, in both
+	// phases: the rows out and their results back. The larger fills it.
+	moved := max(pairs, own*float64(r.K)) * away
 	row := func(n int64) float64 { return float64(n) * trtform.ExpertsMXFP48.Activation }
 
 	pre := motif.NewWork()
@@ -68,7 +74,7 @@ func megaMoE(s *motif.Shape, env *motif.Env, dst []motif.Work) ([]motif.Work, er
 		w.Tiles, w.Clocks = 1, deep*steps*max(shared, mma)
 		w.HBM = active * weights
 		w.L2 = tiles*weights + units*row(in/2)*tileRows + pairs*(row(in)+wrote)
-		w.LinkBytes, w.Overlapped = pairs*away*link, true
+		w.LinkBytes, w.Overlapped = moved*link, true
 		w.Products = 2 * units * steps * megaBlock * megaBlock * tileRows * trtform.ProductFlops / trtform.FP8Flops
 		return w
 	}

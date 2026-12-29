@@ -139,6 +139,7 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	mega := l.Shape.Heads&shapeflag.MegaMoE != 0
 	if mega {
 		s.Flags |= mm.FlagMegaMoE
+		s.Own = t // the ranks hold different rows in an eager step
 	}
 	if l.Shape.Heads&shapeflag.CastsBias != 0 {
 		dst = append(dst, stream(o.Row(l), e, e*fp32, e*bf16, 0, 0, g))
