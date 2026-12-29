@@ -38,7 +38,7 @@ const (
 
 // lowerDeepseekV4 states the forward of a pool that serves DeepSeek-V4: tensor parallel, or attention data parallel with the
 // experts over the ranks' gathered tokens or, where the experts are split over the ranks, on DeepGEMM's MegaMoE; the decode
-// in a full graph; an EAGLE chain on the checkpoint's own drafter.
+// in a full graph; an EAGLE chain, or DSpark's block, on the checkpoint's own drafter.
 //
 // Under attention data parallelism without an all-to-all every rank gathers the ranks' rows. Where the experts are split too,
 // a rank runs its own over all of them, and one reduce-scatter adds the shares (config.Release.MegaMoEUnstated: up to v0.5.14
@@ -64,8 +64,10 @@ func lowerDeepseekV4(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chi
 		return refuse("on MegaMoE without its experts split over data-parallel ranks (attention dp %t, ep %d of %d)", dp, a.EpSize, tp)
 	case a2a == "megamoe" && rel.MegaTiles == config.MegaTilesV026:
 		return refuse("on the MegaMoE of v0.5.21 and later, whose gate and shared expert run inside it")
-	case a.SpeculativeAlgorithm != nil && !chainDrafts(a, g, p):
-		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator)", *a.SpeculativeAlgorithm)
+	case a.SpeculativeAlgorithm != nil && !chainDrafts(a, g, p) && !blockDrafts(a, g, p):
+		return refuse("under speculative decoding %s (an EAGLE/NEXTN chain at top-k 1 or a DSpark block, on the checkpoint's own speculator, are lowered)", *a.SpeculativeAlgorithm)
+	case p.Drafts.BlockQueries > 0 && dp && !a.EnableDpLmHead:
+		return refuse("under DSpark on data-parallel ranks that share the vocabulary, whose block logits no rank gathers")
 	case a.KvCacheDtype != "auto" && a.KvCacheDtype != "fp8_e4m3":
 		return refuse("over a %s cache", a.KvCacheDtype)
 	case a.MoeRunnerBackend != map[int]string{9: "marlin", 10: "flashinfer_mxfp4"}[major] && !(mega && a.MoeRunnerBackend == "auto") || a2a != "none" && a2a != "megamoe" || a.Fp8GemmRunnerBackend != "auto":
@@ -122,7 +124,11 @@ func lowerDeepseekV4(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chi
 			CodeHash: blissglang.Upstream.Commit, Toolkit: "cpython"}})
 	if p.Drafts.Chain > 0 {
 		f.into = &p.DraftLayers
-		if err := f.drafter(g.Speculator.Stack.Expand(), kinds, a.EnableDpLmHead); err != nil {
+		draft := func() error { return f.drafter(g.Speculator.Stack.Expand(), kinds, a.EnableDpLmHead) }
+		if p.Drafts.BlockQueries > 0 {
+			draft = func() error { return f.dspark(g, kinds, a.EnableDpLmHead) }
+		}
+		if err := draft(); err != nil {
 			return err
 		}
 	}
@@ -148,7 +154,8 @@ type deepseekV4Forward struct {
 	deepseekForward
 	rel       config.Release
 	V         int
-	hc        int // hyper-connection streams
+	hc        int  // hyper-connection streams
+	apartMix  bool // the mixes run apart, each before a norm of its own (a DSpark stage)
 	streamMax int
 	major     int               // the GPU's compute capability, 9 or 10
 	mega      bool              // the routed experts run on MegaMoE, split over the data-parallel ranks
@@ -165,7 +172,8 @@ func (f *deepseekV4Forward) stream(i int, r forwardRow, n, rd, wr, ops int) {
 // the pre-mix with the next one's norm, in one launch up to some tokens where the release fuses them (config.Release.SplitHyperMix).
 func (f *deepseekV4Forward) reduceMix(i int, second bool) {
 	s := plan.PrimitiveShape{N: f.H, K: f.hc, M: sinkhornIters, Window: shapeflag.NormFused, Heads: shapeflag.FusedMix}
-	if f.rel.SplitHyperMix {
+	apart := f.rel.ApartDeepSeekV4 || f.apartMix
+	if f.rel.SplitHyperMix || apart {
 		s.Heads = shapeflag.SeparateMix
 	}
 	if i == 0 && !second {
@@ -173,11 +181,11 @@ func (f *deepseekV4Forward) reduceMix(i int, second bool) {
 	} else if !f.dp {
 		f.entry(i, plan.RoleAllReduce, rowJITAR, plan.PrimitiveShape{N: f.H}, true)
 	}
-	if f.rel.ApartDeepSeekV4 {
+	if apart {
 		s.Window = 0
 	}
 	f.entry(i, plan.RoleHyperConn, rowTileLang, s, false)
-	if f.rel.ApartDeepSeekV4 {
+	if apart {
 		f.entry(i, plan.RoleMLANorms, rowRMSNorm, plan.PrimitiveShape{N: f.H}, false)
 	}
 	f.opens = true // the sub-block's own streams run beside one another, not beside the mix
@@ -245,18 +253,38 @@ func (f *deepseekV4Forward) head(last int, whole bool) {
 
 // block is one decoder layer (DeepseekV4DecoderLayer): the mix, the attention, the mix and the experts.
 func (f *deepseekV4Forward) block(i int, kind *model.LayerKind) error {
+	return f.blockWith(i, kind, f.attention)
+}
+
+func (f *deepseekV4Forward) blockWith(i int, kind *model.LayerKind, attention func(int, *model.LayerKind) error) error {
 	if err := f.streams(kind); err != nil {
 		return err
 	}
 	f.boundary = f.reduceMix
 	f.join(i, false)
-	if err := f.attention(i, kind); err != nil {
+	if err := attention(i, kind); err != nil {
 		return err
 	}
 	if f.mega {
 		return f.megaMoE(i, kind)
 	}
 	return f.mlp(i, kind)
+}
+
+// heads is a layer's attention on one rank: its query heads and those FlashMLA is handed, and the groups of the output's
+// product with each group's columns.
+type heads struct{ heads, padded, groups, latent int }
+
+func (f *deepseekV4Forward) split(id string, att, qB, oA *model.Node) (heads, error) {
+	groups := att.NumQHeads * att.HeadDim / oA.K
+	if att.NumQHeads%f.attnTP != 0 || groups <= 0 || groups%f.attnTP != 0 || oA.N%groups != 0 || qB.N != att.NumQHeads*att.HeadDim {
+		return heads{}, fmt.Errorf("layer 6 (engine lowering): layer kind %q: %d heads of %d in %d output groups over %d ranks", id, att.NumQHeads, att.HeadDim, groups, f.attnTP)
+	}
+	s := heads{att.NumQHeads / f.attnTP, 2 * flashMLAHeads, groups / f.attnTP, oA.N / groups}
+	if s.heads <= flashMLAHeads && !f.rel.PadsAllHeads {
+		s.padded = flashMLAHeads
+	}
+	return s, nil
 }
 
 // attention is the compressed sparse attention (DeepseekV4Attention._forward_prepare and forward). A captured step of few
@@ -277,15 +305,11 @@ func (f *deepseekV4Forward) attention(i int, kind *model.LayerKind) error {
 	if att == nil || qkvA == nil || qB == nil || oA == nil || oB == nil || att.HeadDim <= dsv4Rope || att.Window <= 0 {
 		return fmt.Errorf("layer 6 (engine lowering): layer kind %q lacks its sparse attention or projections", kind.ID)
 	}
-	d, ql, groups := att.HeadDim, qB.K, att.NumQHeads*att.HeadDim/oA.K
-	if att.NumQHeads%f.attnTP != 0 || groups <= 0 || groups%f.attnTP != 0 || oA.N%groups != 0 || qB.N != att.NumQHeads*d {
-		return fmt.Errorf("layer 6 (engine lowering): layer kind %q: %d heads of %d in %d output groups over %d ranks", kind.ID, att.NumQHeads, d, groups, f.attnTP)
+	s, err := f.split(kind.ID, att, qB, oA)
+	if err != nil {
+		return err
 	}
-	hl, gl, ol := att.NumQHeads/f.attnTP, groups/f.attnTP, oA.N/groups
-	padded := 2 * flashMLAHeads
-	if hl <= flashMLAHeads && !f.rel.PadsAllHeads {
-		padded = flashMLAHeads
-	}
+	d, ql, hl, gl, ol, padded := att.HeadDim, qB.K, s.heads, s.groups, s.latent, s.padded
 	drafting := f.into == &f.p.DraftLayers
 	on := func(lane int, l *plan.LoweredLayer) {
 		if !drafting { // the drafter's layer has no streams (alt_streams None)

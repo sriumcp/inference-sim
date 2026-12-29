@@ -66,7 +66,7 @@ func draftedBatch(b, ctx int) kernel.Batch {
 }
 
 // GIVEN DeepSeek-V4-Pro on B200 tensor parallel over eight and four ranks, with its drafter, with attention data parallelism
-// over gathered experts and over split ones, and on H200 on Marlin with and without its drafter
+// over gathered experts, over split ones and on MegaMoE, and on H200 on Marlin with and without its drafter
 // WHEN steps of more requests, longer contexts, longer prompts and prompts further into a request are priced
 // THEN none is cheaper than the smaller one beyond the host's floor, and the largest costs more; and since a token reads its
 // window and at most the index's records, a context sixteen times as long costs a decode less than half as much again.
@@ -81,6 +81,8 @@ func TestSGLangDeepSeekV4StepsGrowWithTheirWork(t *testing.T) {
 		{"tp8 drafting", dsv4Doc("b200", 8, 1, false, dsv4Drafter), 1, true},
 		{"dp4", dsv4Doc("b200", 1, 4, false, ""), 4, false},
 		{"dp8 split experts", dsv4Doc("b200", 1, 8, true, ""), 8, false},
+		{"tp8 drafting at v0.5.20", dsv4Doc("b200", 8, 1, false, ", sglang_build: v0.5.20"+dsv4Drafter), 1, true},
+		{"dp8 on MegaMoE", dsv4Doc("b200", 1, 8, true, ", sglang_build: v0.5.19, moe_a2a_backend: megamoe, enable_w4a4_mxfp4_megamoe: true"), 8, false},
 		{"h200", dsv4Doc("h200", 8, 1, false, ", moe_runner_backend: marlin"), 1, false},
 		{"h200 drafting", dsv4Doc("h200", 8, 1, false, ", moe_runner_backend: marlin"+dsv4Drafter), 1, true},
 	} {
@@ -129,7 +131,7 @@ func TestSGLangDeepSeekV4ComparesDeployments(t *testing.T) {
 // THEN it is refused by name rather than priced as the lowered one.
 func TestSGLangDeepSeekV4RefusesWhatItDoesNotLower(t *testing.T) {
 	for name, doc := range map[string]string{
-		"drafts under data parallelism": dsv4Doc("b200", 1, 4, false, dsv4Drafter),
+		"MegaMoE without split experts": dsv4Doc("b200", 8, 1, false, ", sglang_build: v0.5.19, moe_a2a_backend: megamoe"),
 		"bf16 cache":                    strings.Replace(dsv4Doc("b200", 8, 1, false, ""), "fp8_e4m3", "bfloat16", 1),
 		"another linear":                dsv4Doc("b200", 8, 1, false, ", fp8_gemm_runner_backend: flashinfer_trtllm"),
 		"the default runner on H200":    dsv4Doc("h200", 8, 1, false, ""),
@@ -146,7 +148,7 @@ func TestSGLangDeepSeekV4RefusesWhatItDoesNotLower(t *testing.T) {
 // THEN no launch around the experts sends or returns tokens, since that one does both; and the step costs more as the other
 // ranks hand the experts more tokens, and more as the rank brings more of its own.
 func TestSGLangDeepSeekV4SplitExpertsReturnWhatTheySend(t *testing.T) {
-	split := dsv4Doc("b200", 1, 8, true, "")
+	split := dsv4Doc("b200", 1, 8, true, ", sglang_build: v0.5.19, moe_a2a_backend: megamoe")
 	in, _, err := sglangOpenDoc(split)
 	if err != nil {
 		t.Fatal(err)
