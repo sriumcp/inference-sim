@@ -58,7 +58,7 @@ func near(a, b float64) bool { return a-b < 0.01 && b-a < 0.01 }
 // GIVEN Qwen3.5 on two B200 under the releases that merged launches of its mixers
 // WHEN a decode of 4 requests and a long prefill are priced
 // THEN each merge makes its decodes cheaper, v0.5.15 (attention's norms and rotary) and v0.5.19 (the projection's split and
-// the convolution), and moves the prefill, whose kernels hide a few launches, by no more than a few microseconds; releases
+// the convolution), as do v1.0.0's kernels for few tokens, and moves the prefill, whose kernels hide a few launches, by no more than a few microseconds; releases
 // that merge nothing cost the same.
 func TestEachMergedLaunchMakesItsOwnStepsCheaper(t *testing.T) {
 	decode, prefill := decodeBatch(4, 2000), prefillBatch(long)
@@ -69,8 +69,9 @@ func TestEachMergedLaunchMakesItsOwnStepsCheaper(t *testing.T) {
 		{"v0.5.14", "v0.5.15", bf16State, true},
 		{"v0.5.16", "v0.5.18", bf16State + "bf16_gemm_backend: cutedsl, ", false}, // v0.5.17 picks these kernels unasked
 		{"v0.5.18", "v0.5.19", bf16State, true},
-		{"v0.5.19", "", bf16State, false},
-		{"v0.5.19", "", bf16State + prefillFI + decodeFI, false},
+		{"v0.5.19", "v0.5.22", bf16State, false},
+		{"v0.5.19", "v0.5.22", bf16State + prefillFI + decodeFI, false},
+		{"v0.5.22", "", bf16State, true}, // captured products of few tokens run on FlashInfer's kernels
 	} {
 		// 15 attentions save two launches or 45 delta nets one, over a microsecond each.
 		if a, b := us(t, false, c.older, c.settings, decode), us(t, false, c.newer, c.settings, decode); c.merges && a-b < 30 || !c.merges && !near(a, b) {

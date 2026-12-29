@@ -89,16 +89,18 @@ func TestSGLangMiniMaxM31MegaMoESplitsLongPrefills(t *testing.T) {
 	}
 }
 
-// GIVEN MiniMax-M3.1-Flash with its DSpark drafter and without
+// GIVEN MiniMax-M3.1-Flash with its DSpark drafter and without, its experts on DeepGEMM's kernel (FlashInfer's are timed at
+// start-up at the token counts a server runs, which are a verify's only where there is a drafter)
 // WHEN the same verifies run
-// THEN the drafter always costs something, but less than a fifth of the step: five dense layers beside sixty; and what it
+// THEN the drafter costs less than a fifth of the step, five dense layers beside sixty, and saves no more than a hundredth
+// where the two servers launch some of the target's kernels apart; and what it
 // costs grows with the context up to its attention window, and not past it.
 func TestSGLangMiniMaxM31DrafterReadsAWindow(t *testing.T) {
 	for _, tp := range []int{2, 4} {
-		drafts, plain := m31On(t, "b200", tp, m31Routed+m31DSpark), m31On(t, "b200", tp, m31Routed)
+		drafts, plain := m31On(t, "b200", tp, m31Mega+m31DSpark), m31On(t, "b200", tp, m31Mega)
 		share := func(ctx int) float64 {
 			d, p := drafts(blockVerify(64, ctx)), plain(blockVerify(64, ctx))
-			if d <= p || d-p > d/5 {
+			if d < 0.99*p || d-p > d/5 {
 				t.Errorf("tp %d: 64 verifies after %d tokens cost %v s with the drafter and %v without", tp, ctx, d, p)
 			}
 			return d - p
@@ -119,9 +121,9 @@ func TestSGLangMiniMaxM31DrafterReadsAWindow(t *testing.T) {
 // drafter costs.
 func TestSGLangMiniMaxM31DraftCacheTypePricesTheDrafterAlone(t *testing.T) {
 	b := blockVerify(64, 8192)
-	plain := m31On(t, "b200", 4, m31Routed)(b)
-	bf16 := m31On(t, "b200", 4, m31Routed+m31DSpark)(b)
-	fp8 := m31On(t, "b200", 4, m31Routed+m31DSpark+"speculative_draft_kv_cache_dtype: fp8_e4m3, ")(b)
+	plain := m31On(t, "b200", 4, m31Mega)(b)
+	bf16 := m31On(t, "b200", 4, m31Mega+m31DSpark)(b)
+	fp8 := m31On(t, "b200", 4, m31Mega+m31DSpark+"speculative_draft_kv_cache_dtype: fp8_e4m3, ")(b)
 	if fp8 == bf16 || fp8 <= plain {
 		t.Errorf("a verify costs %v s with an FP8 draft cache, %v with a bf16 one and %v without a drafter", fp8, bf16, plain)
 	}
