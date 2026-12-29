@@ -40,9 +40,9 @@ const (
 	LinkedToQuantizer = 4096 // FlashInfer's call is a dependent launch behind the quantizer (plan.LoweredLayer.Linked)
 	// HandsOverRows: the call ends with its second product, and the layer's all-reduce adds each token's rows itself. That
 	// entry (RoleAllReduceNorm) states them: Shape.M the experts a token takes, Shape.KVHeads the ranks that share them.
-	HandsOverRows = 8192
-	TunedAbove    = 16384
-	DefaultPast   = 32768
+	HandsOverRows = 1 << 16
+	TunedAbove    = 1 << 17
+	DefaultPast   = 1 << 18
 )
 
 // RouterGrouped is the entry's Shape.Heads for the grouped top-k router (use_grouped_topk,
