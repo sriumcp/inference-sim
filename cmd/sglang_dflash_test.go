@@ -81,13 +81,14 @@ func TestSGLangDFlashSettings(t *testing.T) {
 }
 
 // GIVEN the 4-bit experts' kernel left out of FlashInfer's start-up tuning
-// THEN no step gets cheaper, and one whose tuned tile is wider than the default costs more.
+// THEN no step gets cheaper by more than the tuner's own miss, a hundredth (it times experts drawn evenly, which this model does not use so),
+// and one whose tuned tile is wider than the default costs more.
 func TestSGLangMuseSparkUntunedExperts(t *testing.T) {
 	tuned, untuned := museOn(t, "b200", 8, ""), museOn(t, "b200", 8, `flashinfer_autotune_skip_ops: ["flashinfer::trtllm_fp4_block_scale_moe"]`)
 	dearer := false
 	for n := 512; n <= 65536; n *= 2 {
 		a, b := tuned(prefills(1, n)), untuned(prefills(1, n))
-		if b < a {
+		if b < 0.99*a {
 			t.Errorf("a %d-token prefill costs %v s tuned and %v untuned", n, a, b)
 		}
 		dearer = dearer || b > a
@@ -95,7 +96,7 @@ func TestSGLangMuseSparkUntunedExperts(t *testing.T) {
 	if !dearer {
 		t.Error("no prefill costs more untuned")
 	}
-	if a, b := tuned(decodeBatch(1, 4096)), untuned(decodeBatch(1, 4096)); b < a {
+	if a, b := tuned(decodeBatch(1, 4096)), untuned(decodeBatch(1, 4096)); b < 0.99*a {
 		t.Errorf("one decode costs %v s tuned and %v untuned", a, b)
 	}
 }
