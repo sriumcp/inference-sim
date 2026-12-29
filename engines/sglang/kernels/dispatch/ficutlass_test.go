@@ -111,3 +111,23 @@ func TestMamba2RuleRunsTheTaggedKernel(t *testing.T) {
 		t.Error("an untagged problem was answered")
 	}
 }
+
+// GIVEN NVFP4 experts WHEN the rule picks their kernel THEN it is the block-scaled product on compute capability 10 at a tile
+// FlashInfer's candidates hold, and none on compute capability 9 or across expert-parallel ranks.
+func TestFICutlassNVFP4RunsOnBlackwellAlone(t *testing.T) {
+	q := func(arch string, tokens int64, flags uint32) *dispatch.Query {
+		q := fiQuery(dispatch.ProblemGroupedGEMM, tokens, 2048, 3072, flags)
+		q.Desc.Shape.In, q.Row.Arch, q.Ctx.SMs = plan.DtypeNVFP4, arch, 148
+		return q
+	}
+	for _, T := range []int64{1, 64, 2048, 16384} {
+		if in := choose(t, ficutlass, q("sm_100a", T, 0)); in.Kernel != mmoe.KernelFIGroupedNVFP4 || in.Tile[0] != 128 && in.Tile[0] != 256 || in.Tile[2] != 256 {
+			t.Errorf("%d tokens: %+v", T, in)
+		}
+	}
+	for _, bad := range []*dispatch.Query{q("sm_90a", 64, 0), q("sm_100a", 64, mmoe.EPFlags(4))} {
+		if _, err := ficutlass(bad, nil); err == nil {
+			t.Errorf("%s, flags %x: lowered", bad.Row.Arch, bad.Desc.Shape.Flags)
+		}
+	}
+}

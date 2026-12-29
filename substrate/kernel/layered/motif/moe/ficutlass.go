@@ -157,7 +157,7 @@ func FIPrologue(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	if err != nil {
 		return dst, err
 	}
-	g := motifs.Graph(&s)
+	g, first := motifs.Graph(&s), len(dst)
 	t, k, l := c.t, c.k, c.l
 	expertLog := int64(math.Floor(math.Log2(float64(c.l+1)))) + 1
 	switch {
@@ -187,20 +187,27 @@ func FIPrologue(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 		hbm := float64((l + 1) * idx64 * fiRW)
 		dst = append(dst, smallF(1, fiPadThreads, float64(l+1), hbm, hbm, fiScanDep, g))
 	}
+	for i := first + 1; i < len(dst) && s.Out == plan.DtypeNVFP4 && g != 0; i++ {
+		dst[i].Linked = true // each waits for the one before (ficutlass_nvfp4.go)
+	}
 	return dst, nil
 }
 
 // FIExpand (KernelFIExpand): expandInputRows. Shape: M tokens, K hidden, Batch top_k, Groups experts, EPFlags;
 // FlagGraph. It reads each token's bf16 row once and writes it to each of its local rows (bf16: the block-scale path
 // takes the unquantized activation, vLLM experts/flashinfer_cutlass_moe.py:387-396@3b3ffc97, and the GEMMs' 1x128
-// quantization reads bf16, FIK:1538), or fp8 rows where the activation was quantized to fp8 first (Out fp8); grid at most
-// SMs x 8 (round 3).
+// quantization reads bf16, FIK:1538), or fp8 rows where the activation was quantized to fp8 first (Out fp8), or it quantizes
+// the bf16 rows to NVFP4 as it copies them (Out nvfp4: ficutlass_nvfp4.go); grid at most SMs x 8 (round 3).
 func FIExpand(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	c, err := fiRouting(&s)
 	if err != nil || s.K <= 0 {
 		return dst, fmt.Errorf("flashinfer cutlass moe expand: hidden %d: %v", s.K, err)
 	}
 	rows := c.pairs * float64(s.K)
+	if s.Out == plan.DtypeNVFP4 {
+		wr := fp4Bytes(rows)
+		return append(dst, ewF(rows, float64(c.t*s.K*bf16), wr, times(rows, bf16)+wr, fpxQuantOps, 0, int64(env.SMs)*8, motifs.Graph(&s))), nil
+	}
 	el := int64(bf16)
 	if s.Out == plan.DtypeFP8 {
 		el = fp8
@@ -210,7 +217,7 @@ func FIExpand(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts
 
 // FIActivation (KernelFIActivation): doActivation, gated SiLU over the local rows. Shape: N the intermediate per
 // expert, Batch top_k, Groups experts, EPFlags; FlagGraph. Reads 2·N and writes N bf16 per row (the w2 GEMM's
-// quantization reads bf16).
+// quantization reads bf16), or quantizes what it writes to NVFP4 (Out nvfp4).
 func FIActivation(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	c, err := fiRouting(&s)
 	if err != nil || s.N <= 0 {
@@ -219,6 +226,10 @@ func FIActivation(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelF
 	el, ops := c.pairs*float64(s.N), int64(6)
 	if s.Flags&FlagClampedGLU != 0 {
 		ops = clampedGLUOps
+	}
+	if s.Out == plan.DtypeNVFP4 {
+		wr := fp4Bytes(el)
+		return append(dst, ewF(el, times(el, fiGateUp*bf16), wr, times(el, fiGateUp*bf16)+wr, ops+fpxQuantOps, 2, 0, motifs.Graph(&s))), nil
 	}
 	return append(dst, ewF(el, times(el, fiGateUp*bf16), times(el, bf16), times(el, (fiGateUp+1)*bf16), ops, 2, 0, motifs.Graph(&s))), nil
 }

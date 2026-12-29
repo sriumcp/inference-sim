@@ -8,6 +8,7 @@ package fimoe
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
@@ -61,6 +62,9 @@ func Unscaled(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) 
 	case dispatch.ProblemReduction:
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelFIFinalize}), nil
 	case dispatch.ProblemGroupedGEMM:
+		if s.In == plan.DtypeNVFP4 {
+			return nvfp4(q)
+		}
 		if s.In.Bits() != 16 && s.In != plan.DtypeMXFP4 && s.In != plan.DtypeFP8 {
 			return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: no unscaled grouped product takes input %v", q.Row, s.In)
 		}
@@ -88,6 +92,24 @@ func Unscaled(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) 
 		return dispatch.NewKernelChoice(inst), nil
 	}
 	return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: problem kind %d has no kernel on this row", q.Row, q.Desc.Kind)
+}
+
+// nvfp4 is Unscaled's rule for the block-scaled products over NVFP4 weights, which compute capability 10 alone has here
+// (moe_tma_warp_specialized_traits.h isValidBlackwellMOESpecialisation): the tile the autotuner's timings come to.
+func nvfp4(q *dispatch.Query) (dispatch.KernelChoice, error) {
+	s := &q.Desc.Shape
+	if !strings.HasPrefix(q.Row.Arch, "sm_10") || mm.EPOf(s.Flags) > 1 || s.N <= 0 || s.K <= 0 {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: nvfp4 experts are lowered on compute capability 10 over one rank's experts (N %d, K %d, %d ranks)", q.Row, s.N, s.K, mm.EPOf(s.Flags))
+	}
+	rows, cols, swap, err := mm.FIFP4Tile(s, int64(q.Ctx.SMs))
+	if err != nil {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (dispatch): %s: %w", q.Row, err)
+	}
+	inst := facts.Instance{Kernel: mm.KernelFIGroupedNVFP4, Tile: [3]uint16{uint16(rows), uint16(cols), 256}, Split: 1}
+	if swap {
+		inst.Algo = mm.AlgoSwapAB
+	}
+	return dispatch.NewKernelChoice(inst), nil
 }
 
 // perTensorFP8 is whether s is a problem of the CUTLASS row over fp8 weights with one scale each: its rows stay fp8 (Out), or

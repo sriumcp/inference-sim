@@ -399,6 +399,8 @@ func LowerWithDraft(a *config.ServerArgs, g, draft *model.Graph, chip *hardware.
 			// modelopt_quant.py:832-838): the weights are served as the graph stores them, node by node.
 		case q == "compressed-tensors" && (g.Global.WeightDType == model.DTypeINT4 || archTable[g.Global.Architecture].ctRead) && g.Global.QuantMethod == "compressed-tensors":
 			// The checkpoint's own format: the quantization method only names the loader.
+		case q == "compressed-tensors" && archTable[g.Global.Architecture].ctNVFP4Read && g.Global.QuantMethod == "compressed-tensors" && storesNVFP4Only(g):
+			// The same loader over NVFP4 groups: each node is served as the graph stores it, and the modules the method ignores stay bf16.
 		default:
 			why := " on a " + string(g.Global.WeightDType) + " checkpoint"
 			if q == "modelopt_fp4" {
@@ -896,6 +898,22 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 						"Marlin W4A16 grouped ramp (measured on the int4 MoE of vLLM's Marlin kernel): a transfer to another kernel")
 				return plan.KernelImpl{Library: "triton", Variant: "fused_moe_kernel_gptq_awq"}, plan.RoutingSeparate, nil
 			}
+			return plan.KernelImpl{}, plan.RoutingSeparate, nil
+		}
+		if g.Global.QuantMethod == "compressed-tensors" && storesNVFP4(g) {
+			if major, _ := chip.CapabilityMajor(); major != 10 || a.MoeRunnerBackend != "auto" {
+				// CompressedTensorsW4A16Nvfp4MoE on FP4 Marlin below compute capability 10 (compressed_tensors.py:1109-1116@c4af57ff)
+				return plan.KernelImpl{}, "", &NotLowered{Name: "moe_runner_backend=" + a.MoeRunnerBackend + " on compressed-tensors nvfp4 experts on compute capability " + chip.ComputeCapability, Issue: issueLower}
+			}
+			// CompressedTensorsW4A4Nvfp4MoE: FlashInfer's CUTLASS fused MoE unless the runner is flashinfer_trtllm
+			// (compressed_tensors.py:1103-1108, schemes/compressed_tensors_w4a4_nvfp4_moe.py:41,295-314@c4af57ff). The layers
+			// the method ignores run the unquantized method (compressed_tensors.py:291-299), Triton's fused MoE under auto. A
+			// plan names one kernel, so for a checkpoint that stores both it names none and says so.
+			if routedExpertsDType(g) == model.DTypeNVFP4 {
+				return plan.ExpertsFlashInferCutlass, plan.RoutingSeparate, nil
+			}
+			note("moe_runner_backend", "auto", "the nvfp4 layers' experts run FlashInfer's CUTLASS fused MoE and the layers left in bf16 "+
+				"SGLang's Triton one; the plan names no experts kernel and the substrate prices each layer by its stored format")
 			return plan.KernelImpl{}, plan.RoutingSeparate, nil
 		}
 		// Block-FP8 experts run Fp8MoEMethod's Triton path and unquantized bf16 experts UnquantizedFusedMoEMethod's

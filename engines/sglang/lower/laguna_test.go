@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/spec/deployment"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 )
 
@@ -117,19 +118,113 @@ func TestLagunaRefusesAHeadSplitSGLangAsserts(t *testing.T) {
 	}
 }
 
-// The compressed-tensors NVFP4 Laguna checkpoints stay refused, with the architecture-level cause the agreement
-// ratchets hold: SGLang serves them on CompressedTensorsW4A4Nvfp4 schemes (compressed_tensors.py:865-880,
-// 1100-1114@c4af57ff) that no oracle case covers, while the bf16 checkpoint lowers.
-func TestLagunaNVFP4CheckpointsAreRefusedByName(t *testing.T) {
+// The compressed-tensors NVFP4 checkpoints resolve with the method their configuration names and no block, no ModelOpt
+// algorithm and no runner of their own (SGLang declares no override for the model), and lower on compute capability 10
+// with the experts on FlashInfer's CUTLASS MoE behind SGLang's own top-k. Below it SGLang serves them on FP4 Marlin
+// (compressed_tensors.py:1109-1116@c4af57ff), which is not lowered.
+func TestLagunaNVFP4CheckpointsLowerOnBlackwellAlone(t *testing.T) {
 	for _, name := range []string{"laguna-s-2.1-nvfp4", "laguna-xs-2.1-nvfp4"} {
-		_, err := ModelFactsOf(catalogGraph(t, name))
+		g := catalogGraph(t, name)
+		f, err := ModelFactsOf(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.QuantMethod == nil || *f.QuantMethod != "compressed-tensors" || f.IsKimiInt4 || f.QuantAlgo != nil || f.QuantWeightBlockSize != nil {
+			t.Errorf("%s: facts %+v, want the compressed-tensors method alone", name, f)
+		}
+		low, err := Pool(PoolInput{Deployment: pool(t, 1, "{}\n"), Model: g, Chip: chipFile(t, "b200")})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if p := low.Plan; p.MoE.Routing != plan.RoutingSeparate || p.MoE.Experts == plan.ExpertsTriton {
+			t.Errorf("%s: experts %+v routing %q, want FlashInfer's CUTLASS MoE after a separate top-k", name, p.MoE.Experts, p.MoE.Routing)
+		}
 		var nl *NotLowered
-		if !errors.As(err, &nl) || nl.Error() != "architecture LagunaForCausalLM is not lowered (inference-sim/inference-sim#2344)" {
-			t.Errorf("%s: err %v, want the architecture-level NotLowered the ratchets hold", name, err)
+		if _, err := Pool(PoolInput{Deployment: pool(t, 1, "{}\n"), Model: g, Chip: chipFile(t, "h200")}); !errors.As(err, &nl) {
+			t.Errorf("%s on h200: err %v, want its FP4 Marlin experts refused", name, err)
 		}
 	}
-	if _, err := ModelFactsOf(catalogGraph(t, "laguna-s-2.1")); err != nil {
-		t.Errorf("the bf16 checkpoint: %v", err)
+}
+
+// lagunaForward is the layered forward of the checkpoint at tp ranks of a B200 under the engine block.
+func lagunaForward(t *testing.T, name string, tp int, block string) (*plan.PoolPlan, error) {
+	t.Helper()
+	d := pool(t, tp, block)
+	d.Pricing = &deployment.Pricing{Core: deployment.PricingLayered}
+	low, err := Pool(PoolInput{Deployment: d, Model: catalogGraph(t, name), Chip: chipFile(t, "b200")})
+	if err != nil {
+		return nil, err
+	}
+	return &low.Plan, nil
+}
+
+// GIVEN the two NVFP4 checkpoints on one B200 as SGLang's nightly benchmark serves them
+// WHEN their forward is lowered
+// THEN every layer runs its attention once, windowed on the sliding layers alone, with its heads' gate one number a head;
+// each routed layer its fp32 gate and one experts entry on the kernel its stored format takes (the last eight of
+// Laguna-S's 47 routed layers are left in bf16 and run Triton); and the shared expert runs in the format it is stored in.
+func TestLagunaNVFP4ForwardRunsEachLayerOnItsStoredFormat(t *testing.T) {
+	for _, c := range []struct {
+		name                            string
+		layers, window, cutlass, triton int
+		shared                          string
+	}{{"laguna-xs-2.1-nvfp4", 40, 30, 39, 0, rowFP4Linear.variant}, {"laguna-s-2.1-nvfp4", 48, 36, 39, 8, rowCublas.variant}} {
+		p, err := lagunaForward(t, c.name, 1, "{}\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, shared := map[string]int{}, map[string]int{}
+		heads := map[int]int{}
+		for _, l := range p.Forward {
+			switch l.Role {
+			case plan.RoleAttention:
+				n["attention"]++
+				heads[l.Layer] = l.Shape.Heads
+				if l.Shape.Window == 512 {
+					n["window"]++
+				}
+			case plan.RoleExperts:
+				n[l.KernelImpl.Variant]++
+				if want := map[string]int{rowFICutlass.variant: 4, rowTritonMoE.variant: 16}[l.KernelImpl.Variant]; l.Shape.Format.PayloadBits != want {
+					t.Errorf("%s layer %d: %s over %+v", c.name, l.Layer, l.KernelImpl.Variant, l.Shape.Format)
+				}
+			case plan.RoleGateFP32:
+				n["gate"]++
+			case plan.RoleGatedMLP:
+				if l.Layer > 0 {
+					shared[l.KernelImpl.Variant]++
+				}
+			}
+		}
+		for _, l := range p.Forward {
+			if l.Role == plan.RoleLinear && l.Shape.N == heads[l.Layer] {
+				n["heads' gate"]++
+			}
+		}
+		want := map[string]int{"attention": c.layers, "window": c.window, "gate": c.layers - 1, "heads' gate": c.layers, rowFICutlass.variant: c.cutlass}
+		if c.triton > 0 {
+			want[rowTritonMoE.variant] = c.triton
+		}
+		if !reflect.DeepEqual(n, want) {
+			t.Errorf("%s: %v, want %v", c.name, n, want)
+		}
+		if len(shared) != 1 || shared[c.shared] != c.layers-1 {
+			t.Errorf("%s: shared experts on %v, want %d on %s", c.name, shared, c.layers-1, c.shared)
+		}
+	}
+}
+
+// GIVEN settings whose code was not read for this model WHEN its forward is lowered THEN each is refused by name.
+func TestLagunaForwardRefusesWhatWasNotRead(t *testing.T) {
+	for block, want := range map[string]string{
+		"fp4_gemm_runner_backend: flashinfer_trtllm\n": "fp4_gemm_runner_backend",
+		"kv_cache_dtype: fp8_e4m3\n":                   "bf16 cache",
+		"enable_deterministic_inference: true\n":       "",
+		"moe_runner_backend: flashinfer_cutlass\n":     "flashinfer_cutlass",
+	} {
+		if _, err := lagunaForward(t, "laguna-xs-2.1-nvfp4", 1, block); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: err %v, want a refusal naming %q", block, err, want)
+		}
 	}
 }
 

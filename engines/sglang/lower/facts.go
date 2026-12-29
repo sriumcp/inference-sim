@@ -115,9 +115,9 @@ type archFacts struct {
 	// does not model, so a graph stating quant_method modelopt is refused by that cause rather than lowered
 	// as unquantized experts.
 	modelOptNotLowered string
-	// ctNVFP4NotLowered is an architecture whose compressed-tensors NVFP4 checkpoint takes a path this lowering
-	// does not model, so a graph stating quant_method compressed-tensors over nvfp4 nodes is refused by that cause.
-	ctNVFP4NotLowered string
+	// ctNVFP4Read is an architecture whose compressed-tensors NVFP4 checkpoint is lowered: the graph states the
+	// method and each node's stored format, and a node the method ignores stays bf16.
+	ctNVFP4Read bool
 	// multimodal is a model whose checkpoint carries a vision tower: textModelType is the language
 	// model's own type, and the tower's depth and width are the vision_config's (the facts
 	// adjust_mem_fraction_for_vlm reads).
@@ -269,10 +269,7 @@ var archTable = map[string]archFacts{
 	// of width 1024. Its head width equals v_head_dim (qk_nope 256, qk_rope 0), so its KV is symmetric.
 	"Glm5NextForConditionalGeneration": {modelType: "glm5_next", textModelType: "glm5_next_text", dsa: true, dsaIndexKpool: ptr(4),
 		fp8Block: []int{128, 128}, multimodal: true, visionLayers: 24, visionHidden: 1024, kda: true},
-	"LagunaForCausalLM": {modelType: "laguna",
-		// The refusal keeps the architecture-level wording the agreement ratchets hold for these cases
-		// (internal/ratchetcheck admits no reworded cause); only the bf16 checkpoint lowers.
-		ctNVFP4NotLowered: "architecture LagunaForCausalLM"},
+	"LagunaForCausalLM": {modelType: "laguna", ctNVFP4Read: true},
 }
 
 // modelAttention gives ModelConfig.attention_arch and whether any node holds the engine's KV
@@ -301,9 +298,6 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 	}
 	if t.modelOptNotLowered != "" && g.Global.QuantMethod == "modelopt" {
 		return config.ModelFacts{}, &NotLowered{Name: t.modelOptNotLowered, Issue: issueLower}
-	}
-	if t.ctNVFP4NotLowered != "" && g.Global.QuantMethod == "compressed-tensors" && storesNVFP4(g) {
-		return config.ModelFacts{}, &NotLowered{Name: t.ctNVFP4NotLowered, Issue: issueLower}
 	}
 	hidden := g.Global.HiddenSize
 	f := config.ModelFacts{
@@ -368,7 +362,8 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 	// A compressed-tensors int4 graph states its method (quant_method), so its bf16 attention nodes are the
 	// method's ignore list, not an unread method; the int4 branch below decides whether its layout is one taken.
 	ctInt4 := g.Global.WeightDType == model.DTypeINT4 && g.Global.QuantMethod == "compressed-tensors"
-	if t.fp8Block == nil && !ctInt4 && !mxfp4 && !modeloptMixed && (!t.modelOptRead || g.Global.QuantMethod != "modelopt") {
+	ctNVFP4 := t.ctNVFP4Read && g.Global.QuantMethod == "compressed-tensors" && storesNVFP4Only(g)
+	if t.fp8Block == nil && !ctInt4 && !ctNVFP4 && !mxfp4 && !modeloptMixed && (!t.modelOptRead || g.Global.QuantMethod != "modelopt") {
 		var mixed model.DType
 		g.EachNode(func(_ string, n model.Node) {
 			// An fp32 router is the gate's own parameter dtype, not a quantization method (GLM-4.6's

@@ -44,6 +44,9 @@ func endsOf(l *plan.LoweredLayer, rel config.Release) plan.LaunchEnds {
 		return plan.LaunchEnds{First: !rel.SerialQuantizer, Last: true}
 	case rowTRTLinear:
 		return plan.LaunchEnds{First: !rel.SerialQuantizer}
+	case rowFICutlass: // enable_pdl is on where the GPU has it (flashinfer/fused_moe/core.py:1265@v0.7.4); read for NVFP4's kernels
+		on := l.Shape.Format == nvfp4Format
+		return plan.LaunchEnds{First: on, Last: on}
 	case rowTRTExperts: // FlashInfer's routing kernels before its finalize (RoutingKernel.cuh), enable_pdl on by default
 		return plan.LaunchEnds{First: !quantizesSerially(l.Shape.Format, rel), Last: true}
 	}

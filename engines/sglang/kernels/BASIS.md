@@ -244,3 +244,17 @@ multimodal model's prefill: the sums are SGLang's own all-reduce and prefills ru
 - **Linears.** FP8 blocks on FlashInfer's TRT-LLM products: the benchmark turns DeepGEMM off and `auto` falls to them
   (`layers/quantization/fp8_utils.py` _dispatch_auto_backend). NVFP4 on the 4-bit linear; its attention's projections are bf16.
 - **Position scale.** Computed in six launches a step (`_get_llama_4_scaling`); the backend applies it only over an FP8 cache.
+
+### Laguna (bf16, and NVFP4 by compressed-tensors, Blackwell)
+
+`lower/forward_laguna.go` lowers Laguna on sm_100, at c4af57ff alone, at tensor parallelism over a bf16 cache. A layer whose
+experts are stored in NVFP4 runs FlashInfer's CUTLASS fused MoE (`CompressedTensorsW4A4Nvfp4MoE` under `moe_runner_backend auto`);
+one the method ignores runs Triton's. Below sm_100 the NVFP4 checkpoints run FP4 Marlin and are refused. Assumptions:
+
+- The two NVFP4 products (`substrate/kernel/layered/motif/moe/ficutlass_nvfp4.go`) are CUTLASS's persistent block-scaled kernels:
+  an SM streams each tile's operands and writes it while the next streams, at the 4-bit tensor rate and the shared speeds of
+  `trtform`. Their tile is the autotuner's, taken as the fewest clocks of the busiest SM. No public timing covers them. Unverified.
+- The gate runs `F.linear` over fp32 weights at torch's default precision, cuBLAS's SGEMM: SGLang declares no override for the model.
+- `moe_routed_scaling_factor` and `moe_router_logit_softcapping`, which the graph does not carry, are LagunaConfig's defaults
+  (1 and 0), where neither launches anything; another value would add one or three streaming launches a layer.
+- The heads' gate counts PyTorch's four launches (cast, softplus, cast, product); a softplus is 3 operations and 2 special functions.

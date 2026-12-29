@@ -1,5 +1,5 @@
 // Original to blis-sglang. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 4).
-// SGLang's JIT build of FlashInfer's CUTLASS fused MoE over unquantized bf16 or MXFP4 weights on sm90, at FlashInfer
+// SGLang's JIT build of FlashInfer's CUTLASS fused MoE over unquantized bf16 or MXFP4 weights on sm90 and NVFP4 ones on sm100, at FlashInfer
 // v0.7.4 (the release SGLang c4af57ff pins): fimoe.Unscaled, whose tactic rule the BASIS states.
 
 package dispatch

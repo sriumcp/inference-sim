@@ -39,6 +39,9 @@ type gqaMoEForward struct {
 	arch string
 	V    int
 	sm90 bool
+	// headNorm is whether each query and key head is normed before its rotation (apply_qk_norm, models/utils.py:622-681): one
+	// kernel in place over both
+	headNorm bool
 }
 
 // lowerGQAMoE states the forward of a pool that serves gpt-oss (MXFP4 experts, tensor parallel, with or without its EAGLE3
@@ -168,7 +171,7 @@ func (f *gqaMoEForward) stream(i int, r forwardRow, n, rd, wr, ops, sfu int) {
 }
 
 // attention is a layer's (GO:470-508, M2:733-812): the fused projection, MiniMax's norm of the queries and keys over their
-// whole width, the rotary embedding, the cache write, the attention and the output projection. The cache write is a launch of
+// whole width, the rotary embedding, the cache write, the attention, the gate of its heads where the model has one (headGate) and the output projection. The cache write is a launch of
 // its own: the one fused with the rotary embedding refuses a pool with a sliding window (models/utils.py:311-333), and MiniMax
 // does not ask for it. in is the projection's input width, width the output projection's.
 func (f *gqaMoEForward) attention(i int, kind *model.LayerKind, in, width int) error {
@@ -194,10 +197,18 @@ func (f *gqaMoEForward) attention(i int, kind *model.LayerKind, in, width int) e
 		}
 		f.stream(i, rowTritonEW, w, 2*w*bf16Bytes+qkNormSumsBytesPerToken, w*bf16Bytes, rmsApplyOps, 0)
 	}
+	if w := (hq + hk) * d; f.headNorm {
+		f.stream(i, rowJIT, w, w*bf16Bytes, w*bf16Bytes, normOps, 0)
+	}
 	f.entry(i, plan.RoleRotary, rowTritonEW, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false) // jit_kernel's rope
 	kv := 2 * hk * d * bf16Bytes
 	f.stream(i, rowJIT, 2*hk*d, kv, kv, 1, 0)
 	f.entry(i, plan.RoleAttention, f.attentionRow, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: f.cache}, false)
+	if gate := nodeOf(kind, model.Op("GEMM"), "g_proj"); gate != nil {
+		if err := f.headGate(i, gate, hq, d); err != nil {
+			return err
+		}
+	}
 	if r, format, err = f.linear(o); err != nil {
 		return err
 	}

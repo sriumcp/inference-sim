@@ -41,7 +41,7 @@ var FICutlass = Row{"flashinfer", "cutlass_fused_moe"}
 // scale block only (the DeepSeek block-scale runner); hidden and intermediate multiples of 128.
 func ficutlass(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
 	ep := max(int64(l.Shape.KVHeads), 1)
-	if l.Shape.Format == BF16 || l.Shape.Format == MXFP4 || l.Shape.Format == FP8PerTensor {
+	if l.Shape.Format == BF16 || l.Shape.Format == MXFP4 || l.Shape.Format == NVFP4 || l.Shape.Format == FP8PerTensor {
 		return ficutlassBF16(o, l, c, t, k, n, h, e, ep, g, dst)
 	}
 	if l.Shape.HeadDim != 0 {
@@ -114,11 +114,12 @@ var FP8PerTensor = units.QuantFormat{PayloadBits: 8}
 // ficutlassBF16 is FlashInfer's CUTLASS fused MoE over unquantized bf16, MXFP4 or per-tensor FP8 weights (SGLang FlashInferCutlassMoE on
 // sm90, moe_runner/flashinfer_cutlass.py, at FlashInfer v0.7.4; motif/moe/ficutlass_bf16.go): the router's top-k,
 // the row sort, expandInputRows, the w13 grouped GEMM (with the strides kernel), doActivation, the w2 grouped
-// GEMM and finalizeMoeRouting, over bf16 activations. Three pairs of weight and activation are lowered: bf16
+// GEMM and finalizeMoeRouting, over bf16 activations. Four pairs of weight and activation are lowered: bf16
 // with a non-gated activation (Nemotron-H), MXFP4 with the clamped SwiGLU (gpt-oss, _fused_experts_flashinfer_mxfp4_cutlass,
 // whose pad and trim of the hidden width are entries of their own) and per-tensor FP8 with a non-gated activation, whose
 // rows are fp8 already (vLLM 3b3ffc97 quantizes them ahead of the call, an entry of its own: fused_moe/prepare_finalize/
-// no_dp_ep.py _quantize_input) and whose activation writes fp8 for the w2 GEMM; the experts are tensor-parallel over the intermediate (N the per-rank intermediate) or
+// no_dp_ep.py _quantize_input) and whose activation writes fp8 for the w2 GEMM; and, on compute capability 10, NVFP4 with the
+// plain gated SiLU, whose rows and activation the call quantizes itself (motif/moe/ficutlass_nvfp4.go). The experts are tensor-parallel over the intermediate (N the per-rank intermediate) or
 // expert-parallel at KVHeads.
 func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, e, ep int64, g uint32, dst []op.Problem) ([]op.Problem, error) {
 	weights, up, act, rows := plan.DtypeBF16, n, mm.FlagNonGated, plan.DtypeBF16
@@ -127,8 +128,11 @@ func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k,
 		weights, up, act = plan.DtypeMXFP4, 2*n, mm.FlagClampedGLU
 	case FP8PerTensor:
 		weights, rows = plan.DtypeFP8, plan.DtypeFP8
+	case NVFP4:
+		weights, up, act, rows = plan.DtypeNVFP4, 2*n, 0, plan.DtypeNVFP4
 	}
-	if gated := weights == plan.DtypeMXFP4; gated && l.Shape.HeadDim != shapeflag.ActivationClampedGLU || !gated && l.Shape.HeadDim != shapeflag.ActivationNonGated {
+	activation := map[units.QuantFormat]int{MXFP4: shapeflag.ActivationClampedGLU, NVFP4: 0, BF16: shapeflag.ActivationNonGated, FP8PerTensor: shapeflag.ActivationNonGated}
+	if want, ok := activation[l.Shape.Format]; !ok || l.Shape.HeadDim != want || weights == plan.DtypeNVFP4 && (ep > 1 || n%16 != 0 || h%16 != 0) {
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): %s over %s weights with activation %d has no lowering",
 			l.Layer, FICutlass.Variant, weights, l.Shape.HeadDim)
 	}
@@ -164,14 +168,19 @@ func ficutlassBF16(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k,
 		p.Desc.Shape.Busy = tl
 		return p
 	}
-	return append(dst,
+	first := len(dst) + 1
+	dst = append(dst,
 		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}),
 		problem(row, dispatch.ProblemScan, kept(t, 0, 0, 0)),
 		busy(problem(row, dispatch.ProblemCopy, kept(t, 0, h, 0))),
 		busy(problem(row, dispatch.ProblemGroupedGEMM, shAt(t, up, h, 0))),
 		busy(problem(row, dispatch.ProblemElementwise, kept(t, n, 0, act))),
 		busy(problem(row, dispatch.ProblemGroupedGEMM, shAt(t, h, n, mm.FlagDown))),
-		problem(row, dispatch.ProblemReduction, shAt(t, h, 0, 0))), nil
+		problem(row, dispatch.ProblemReduction, shAt(t, h, 0, 0)))
+	for i := first; i < len(dst) && weights == plan.DtypeNVFP4 && g != 0; i++ {
+		dst[i].Desc.Shape.Linked = true // every launch of the call is a dependent one (motif/moe/ficutlass_nvfp4.go)
+	}
+	return dst, nil
 }
 
 // FICuteDSL is FlashInfer's CuTe DSL fused MoE on Hopper (vLLM FlashInferCuteDSLSm90Experts, experts/
