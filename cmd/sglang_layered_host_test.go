@@ -136,3 +136,21 @@ func TestAMultimodalModelWaitsBeforeAnUncapturedPrefill(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN GLM-5 on SGLang and H200
+// WHEN a step finishes a prompt outside a captured graph, and when one decodes inside it
+// THEN the first states the host work in its price, no more than the whole of its issue, and the second states none.
+func TestLayeredSGLangStatesTheHostWorkOfAStep(t *testing.T) {
+	_, _, core := sglangLayeredOf(t, "glm-5-fp8-h200-tp8-sglang.yaml")
+	l := core.(interface {
+		kernel.Kernel
+		HostIssue(kernel.Batch) (ahead, issued time.Duration)
+	})
+	ahead, issued := l.HostIssue(prefillBatch(1024))
+	if price := l.StepTime(prefillBatch(1024)).Overlap; ahead <= 0 || issued < ahead || ahead >= price {
+		t.Errorf("a prefill of %v states %v of %v of host work", price, ahead, issued)
+	}
+	if ahead, issued := l.HostIssue(kernel.Batch{Reqs: []kernel.ReqShape{{Scheduled: 1, Computed: 1024, PromptLen: 1024}}}); ahead != 0 || issued != 0 {
+		t.Errorf("a decode states %v of %v of host work", ahead, issued)
+	}
+}

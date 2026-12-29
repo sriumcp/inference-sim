@@ -205,14 +205,7 @@ func (l *Layered) StepTimeInto(b kernel.Batch, per map[kernel.Resource]time.Dura
 // (admissionStep), and issuing an uncaptured forward (eagerIssueHost), where the registry states what one kernel's issue
 // costs the engine and the engine's forward counts no eager host work itself.
 func (l *Layered) issue(b kernel.Batch, e *kernel.StepEstimate) {
-	issue := l.admissionStep(b)
-	if !l.countsEagerHost {
-		own := l.own(b, true)
-		issue += l.eagerIssueAt(own, e.Overlap, l.issuePrefill, l.issueDecode)
-		if l.beforePrefill > 0 && l.prefillsEagerly(own) {
-			issue += l.beforePrefill
-		}
-	}
+	issue, _ := l.hostIssue(b, e.Overlap)
 	if issue <= 0 {
 		return
 	}
@@ -223,6 +216,30 @@ func (l *Layered) issue(b kernel.Batch, e *kernel.StepEstimate) {
 	if e.PerClass != nil {
 		e.PerClass[kernel.ClassUncoveredHost] += issue
 	}
+}
+
+// hostIssue is the host's time to launch b on a device that takes device for its kernels: the part they do not cover, and all.
+func (l *Layered) hostIssue(b kernel.Batch, device time.Duration) (ahead, issued time.Duration) {
+	ahead = l.admissionStep(b)
+	issued = ahead
+	if !l.countsEagerHost {
+		own := l.own(b, true)
+		ahead += l.eagerIssueAt(own, device, l.issuePrefill, l.issueDecode)
+		issued += l.eagerIssueAt(own, 0, l.issuePrefill, l.issueDecode)
+		if l.beforePrefill > 0 && l.prefillsEagerly(own) {
+			ahead, issued = ahead+l.beforePrefill, issued+l.beforePrefill
+		}
+	}
+	return ahead, issued
+}
+
+// HostIssue is the host time that StepTime(b) holds beyond the device's, and all the host's time to launch b. Both are zero for a
+// step of decodes that replays its captured graphs.
+func (l *Layered) HostIssue(b kernel.Batch) (ahead, issued time.Duration) {
+	if _, issued = l.hostIssue(b, 0); issued <= 0 {
+		return 0, 0
+	}
+	return l.hostIssue(b, l.core.StepTime(l.own(b, false)).Overlap)
 }
 
 // prefillsEagerly is whether b runs a prefill outside every captured graph.

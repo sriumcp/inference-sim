@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/sirupsen/logrus"
 
@@ -145,6 +146,8 @@ type EngineDriver struct {
 	inFlight []driverBatch
 	// gpuFreeAt is when the GPU finishes the last batch scheduled: the next one starts no earlier.
 	gpuFreeAt int64
+	// hostFreeAt is when the host has launched the last batch of an engine that states its host work (engine.HostLed).
+	hostFreeAt int64
 	// stageFreeAt is when each pipeline stage finishes the batch it holds, for an engine that
 	// splits its steps by stage (engine.Pipelined); nil for one stage, where gpuFreeAt is the
 	// one device's.
@@ -1346,6 +1349,9 @@ func (d *EngineDriver) timeBatchClasses(b engine.Batch, now int64, withClasses b
 	default:
 		total = max(d.eng.StepTime(b), 1)
 	}
+	if h, ok := d.eng.(engine.HostLed); ok {
+		total -= d.hostAhead(h, b, now, start, total, classes)
+	}
 	p, ok := d.eng.(engine.Pipelined)
 	if !ok {
 		d.gpuFreeAt = start + total
@@ -1397,6 +1403,22 @@ func (d *EngineDriver) timeBatchClasses(b engine.Batch, now int64, withClasses b
 	d.pipelineDrainsAt = at
 	d.noteStaged(b, at, pp)
 	return start, at, classes
+}
+
+// hostAhead is the part of b's price that the host does while the batch before b still runs, and takes it off the uncovered host time
+// of classes. The host turns to b at now, or once it has launched the batch before it (hostFreeAt), and the device to b at start.
+func (d *EngineDriver) hostAhead(h engine.HostLed, b engine.Batch, now, start, total int64, classes map[string]int64) int64 {
+	from := max(now, d.hostFreeAt)
+	ahead, issued := h.HostIssue(b)
+	d.hostFreeAt = from + issued
+	hidden := min(ahead, start-from, total-1)
+	if hidden <= 0 {
+		return 0
+	}
+	if _, ok := classes[string(kernel.ClassUncoveredHost)]; ok {
+		classes[string(kernel.ClassUncoveredHost)] -= hidden * int64(time.Microsecond)
+	}
+	return hidden
 }
 
 // ppWait is when the runner step pp back leaves the last stage, if the step about to run waits on

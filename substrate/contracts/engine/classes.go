@@ -15,3 +15,24 @@ type ClassTimed interface {
 type ClassPriced interface {
 	StepTimeClasses(b Batch) (Duration, map[string]int64)
 }
+
+// HostLed is implemented by an engine whose steps hold host work before their kernels. Of StepTime(b), ahead is the host's time
+// that no kernel of b covers, and issued is all the host's time to launch b, covered or not. An engine that launches a step while
+// the one before it runs does this work beside that step (EngineDriver.timeBatchClasses). Both are pure functions of b.
+type HostLed interface {
+	HostIssue(b Batch) (ahead, issued Duration)
+}
+
+// SlowestHostIssue is p's HostIssue of the rank whose batch takes the longest under price.
+func SlowestHostIssue(ranks []Batch, p HostLed, price func(Batch) Duration) (ahead, issued Duration) {
+	times := make([]Duration, len(ranks))
+	for i, b := range ranks {
+		if len(b.Reqs) > 0 {
+			times[i] = price(b)
+		}
+	}
+	if _, slow := Slowest(times); slow >= 0 && len(ranks[slow].Reqs) > 0 {
+		return p.HostIssue(ranks[slow])
+	}
+	return 0, 0
+}

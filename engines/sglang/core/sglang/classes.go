@@ -41,3 +41,21 @@ func (e *Engine) StepTimeClasses(b engine.Batch) (engine.Duration, map[string]in
 	}
 	return e.StepTime(b), e.StepClassNanos(b)
 }
+
+// HostIssue implements engine.HostLed. A pass of steady decoders replays its captured graph and holds none.
+func (e *Engine) HostIssue(b engine.Batch) (ahead, issued engine.Duration) {
+	p, ok := e.pricer.(engine.HostLed)
+	if !ok || e.steadyTotals(b) != nil {
+		return 0, 0
+	}
+	return p.HostIssue(b)
+}
+
+// HostIssue implements engine.HostLed with the slowest rank's pass, which sets the iteration's price.
+func (g *DPGroup) HostIssue(b engine.Batch) (ahead, issued engine.Duration) {
+	p, ok := g.pricer.(engine.HostLed)
+	if _, _, totals := g.dpTotals(b); !ok || totals {
+		return 0, 0
+	}
+	return engine.SlowestHostIssue(g.rankBatches(b), p, g.pricer.StepTime)
+}

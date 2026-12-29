@@ -660,6 +660,18 @@ func (p *pricer) StepClassNanos(b engine.Batch) map[string]int64 {
 	return classNanos(p.k.StepTime(p.shape(b)))
 }
 
+// HostIssue is the pass's host time that no kernel of its own covers, and all its host time (engine.HostLed).
+func (p *pricer) HostIssue(b engine.Batch) (ahead, issued engine.Duration) {
+	k, ok := p.k.(interface {
+		HostIssue(kernel.Batch) (time.Duration, time.Duration)
+	})
+	if !ok {
+		return 0, 0
+	}
+	a, i := k.HostIssue(p.shape(b))
+	return engine.Duration(a.Microseconds()), engine.Duration(i.Microseconds())
+}
+
 // StepTimeClasses is StepTime and StepClassNanos from one estimate (core/sglang.ClassStepPricer).
 func (p *pricer) StepTimeClasses(b engine.Batch) (engine.Duration, map[string]int64) {
 	e := p.k.StepTime(p.shape(b))
