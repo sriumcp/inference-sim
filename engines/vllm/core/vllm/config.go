@@ -283,6 +283,10 @@ type dpSettings struct {
 	statsIntervalUs                      int64
 	// clients is the number of load-balancing clients (api_server_count), at least 1.
 	clients int
+	// rule is what the release's clients do that the pin's do not.
+	rule engine.BalancingRule
+	// coordinated is whether the counts are published as vLLM's coordinator does (dpCoordinator), and not at a stated interval.
+	coordinated bool
 	// balancing is how the ranks are exposed (dpInternal, dpHybrid or dpExternal) and local the
 	// ranks behind one endpoint: every rank for internal, the node's for hybrid, one for external.
 	balancing string
@@ -657,6 +661,8 @@ func resolve(c Config) (settings, error) {
 	s.dp = dpSettings{ranks: max(c.DataParallelSize, 1), syncInterval: e.DPSyncInterval,
 		prefillInterval: max(e.PrefillScheduleInterval, 1), statsIntervalUs: c.DPStatsIntervalUs,
 		clients: max(c.APIServerCount, 1)}
+	runs := engineconfig.RunsOf(e.VLLMBuild)
+	s.dp.rule = engine.BalancingRule{Snapshot: runs.BalancesBySnapshot, FixedStart: runs.FixedScanStart}
 	if s.dp.balancing, s.dp.local, err = resolveDPBalancing(c, s.dp.ranks); err != nil {
 		return settings{}, err
 	}
@@ -664,7 +670,7 @@ func resolve(c Config) (settings, error) {
 		s.dp.syncInterval = 16
 	}
 	if s.dp.statsIntervalUs == 0 {
-		s.dp.statsIntervalUs = 100_000
+		s.dp.statsIntervalUs, s.dp.coordinated = 100_000, true
 	}
 	if s.dp.ranks > 1 && pp > 1 {
 		// A DP rank's batch queue is diff-tested inside vLLM's DP loop with async scheduling on one

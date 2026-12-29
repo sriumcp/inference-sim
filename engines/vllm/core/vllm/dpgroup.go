@@ -83,6 +83,8 @@ type DPGroup struct {
 	// balancer's counts were last published in, -1 before the first.
 	statsIntervalUs int64
 	epoch           int64
+	// coordinator publishes the counts as vLLM's does, where no interval is stated; nil under a stated one.
+	coordinator *dpCoordinator
 	// busyUntil is when an iteration that ran only dummy batches ends: no batch of it is in
 	// flight through the contract, so the group asks to be stepped then (NextWake).
 	busyUntil engine.Time
@@ -142,6 +144,13 @@ func newDPGroup(st settings, pricer Pricer) (*DPGroup, error) {
 		g.dp.Fronts = core.NewFronts(n, st.dp.local, st.dp.clients)
 		g.balancing = st.dp.balancing
 	}
+	if st.dp.coordinated {
+		g.coordinator = newDPCoordinator(n, g.statsIntervalUs)
+	}
+	g.dp.LB.Rule = st.dp.rule
+	for _, f := range g.dp.Fronts {
+		f.LB.Rule = st.dp.rule
+	}
 	if st.placement != nil {
 		pl := *st.placement
 		pl.NodeRacks = append([]int(nil), pl.NodeRacks...)
@@ -192,20 +201,33 @@ func newDPGroup(st settings, pricer Pricer) (*DPGroup, error) {
 	return g, nil
 }
 
-// publish is the coordinator's stats update at now: the balancer's counts become the ranks'
-// [waiting, running, kv_cache_usage] at the first routing of each publication interval
-// (coordinator.py:165, 269-272@3b3ffc97; core_client.py:1675-1688@3b3ffc97).
+// publish is the coordinator's stats update at now: what it published by now or, under a stated interval, the ranks' counts at the
+// first routing of each interval (coordinator.py:165, 269-272@3b3ffc97; core_client.py:1675-1688@3b3ffc97).
 func (g *DPGroup) publish(now engine.Time) {
+	if g.coordinator != nil {
+		g.coordinator.advance(now, g.publishCounts)
+		return
+	}
 	epoch := int64(now) / g.statsIntervalUs
 	if epoch == g.epoch {
 		return
 	}
 	g.epoch = epoch
+	g.publishCounts(g.counts())
+}
+
+// counts are the ranks' [waiting, running, kv_cache_usage].
+func (g *DPGroup) counts() [][3]float64 {
 	counts := make([][3]float64, len(g.ranks))
 	for i, r := range g.ranks {
 		nr, nw := r.e.s.Counts()
 		counts[i] = [3]float64{float64(nw), float64(nr), r.e.s.KV.Usage()}
 	}
+	return counts
+}
+
+// publishCounts hands counts to every balancing client.
+func (g *DPGroup) publishCounts(counts [][3]float64) {
 	if len(g.dp.Fronts) > 0 {
 		g.dp.PublishFronts(counts)
 		return
@@ -425,16 +447,21 @@ func (g *DPGroup) schedule(now engine.Time) (engine.Batch, error) {
 	case it.batch.Empty():
 		// Every rank ran a dummy batch, or nothing: no forward pass of it is in flight.
 		g.dummySteps++
-		g.endStep(steps)
+		g.endStep(steps, now)
 		g.busyUntil = now + g.dummyTime()
 	default:
-		g.endStep(steps)
+		g.endStep(steps, now)
 	}
 	return it.batch, nil
 }
 
 // endStep ends an iteration: the dummy batches and the wave's all-reduce (core.DP.EndStep).
-func (g *DPGroup) endStep(steps []core.RankStep) {
+// Each rank whose counts it changed tells the coordinator (engine/core.py _maybe_publish_request_counts).
+func (g *DPGroup) endStep(steps []core.RankStep, now engine.Time) {
+	if g.coordinator != nil {
+		g.coordinator.advance(now, g.publishCounts)
+		g.coordinator.report(now, g.counts())
+	}
 	g.dp.EndStep(steps)
 	g.last = steps
 }
@@ -615,7 +642,7 @@ func (g *DPGroup) completePublic(id engine.BatchID, outcome engine.Outcome, end 
 	if g.open != nil && !slices.Contains(g.open.waits, true) {
 		steps := g.open.steps
 		g.open = nil
-		g.endStep(steps)
+		g.endStep(steps, end)
 	}
 	g.retire(res.Finished)
 	for id, r := range g.abortedOn {

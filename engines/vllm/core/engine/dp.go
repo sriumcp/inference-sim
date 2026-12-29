@@ -258,6 +258,17 @@ type LoadBalancer struct {
 	arrivals int
 	// Counts is the latest published snapshot, kept for the group to read.
 	Counts [][3]float64
+	// Rule is how a client scores the engines.
+	Rule BalancingRule
+}
+
+// BalancingRule is what an older release's client does that the pin's does not; the zero value is the pin.
+type BalancingRule struct {
+	// Snapshot scores an engine waiting * 4 + running by the last published counts, not by the requests in flight
+	// (core_client.py get_core_engine_for_request up to v0.26.0).
+	Snapshot bool
+	// FixedStart begins every scan at the client's first engine (up to v0.24.0).
+	FixedStart bool
 }
 
 type lbClient struct {
@@ -290,7 +301,9 @@ func (lb *LoadBalancer) SetClientCount(k int) error {
 	if lb.arrivals > 0 || len(lb.reqs) > 0 {
 		return fmt.Errorf("engine: the client count is set before the first request, %d routed", lb.arrivals)
 	}
+	rule := lb.Rule
 	*lb = *NewLoadBalancers(len(lb.Counts), k)
+	lb.Rule = rule
 	return nil
 }
 
@@ -342,13 +355,18 @@ func (lb *LoadBalancer) ChooseVia(client int, id string) int {
 		if waiting != 0 {
 			score += waiting * 6.0 * max(0.0, kv-0.5)
 		}
+		if lb.Rule.Snapshot {
+			score = waiting*4 + running
+		}
 		if score < minScore {
 			minScore = score
 			choice = idx
 		}
 	}
 	c.counts[choice][0] += float64(count)
-	c.startIndex = (c.startIndex + 1) % n
+	if !lb.Rule.FixedStart {
+		c.startIndex = (c.startIndex + 1) % n
+	}
 	lb.reqs[id] = lbRoute{client, choice}
 	c.inflight[choice]++
 	return choice

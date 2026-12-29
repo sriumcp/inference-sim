@@ -149,7 +149,9 @@ func (r Release) layers(u ReleaseUse) (ReleaseSetting, bool) {
 			name = BuildDeepSeekV4v022
 		case r.Minor == 23:
 			name = BuildDeepSeekV4v023
-		case r.Minor <= 26:
+		case r.Minor <= 25:
+			name = BuildDeepSeekV4v025
+		case r.Minor == 26:
 			name = BuildDeepSeekV4v026
 		}
 		return build("deepseek_v4_layer", name, "vLLM source by release: model_executor/models/deepseek_v4.py, layers/mhc.py, layers/deepseek_v4_attention.py, layers/fused_moe/utils.py (v0.20.0, v0.21.0, v0.22.0); envs.py VLLM_MOE_SKIP_PADDING (v0.22.0, v0.25.0, v0.26.0, v0.27.0)")

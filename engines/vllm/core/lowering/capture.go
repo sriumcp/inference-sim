@@ -14,7 +14,7 @@ import (
 // (vllm/config/vllm.py), and a mixture of experts gets the second runner only by that list.
 func firstModelRunner(build string) bool {
 	switch build {
-	case engineconfig.BuildDeepSeekV4v020, engineconfig.BuildDeepSeekV4v021, engineconfig.BuildDeepSeekV4v022, engineconfig.BuildDeepSeekV4v023, engineconfig.BuildDeepSeekV4v026:
+	case engineconfig.BuildDeepSeekV4v020, engineconfig.BuildDeepSeekV4v021, engineconfig.BuildDeepSeekV4v022, engineconfig.BuildDeepSeekV4v023, engineconfig.BuildDeepSeekV4v025, engineconfig.BuildDeepSeekV4v026:
 		return true
 	}
 	return false

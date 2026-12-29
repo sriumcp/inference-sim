@@ -78,6 +78,11 @@ const (
 	MarlinOwnTokens = 4
 )
 
+// MarlinGroupBlocks is a bit of the Shape.Heads of an entry on the Marlin row whose experts are spread over ranks: Marlin's
+// block size is picked from every token of the group over this rank's own experts, not from the tokens those experts are
+// expected to get (fused_marlin_moe up to v0.25; #48144).
+const MarlinGroupBlocks = 32768
+
 // ActivationNonGated is the entry's Shape.HeadDim for a non-gated expert activation (relu², Nemotron-H's
 // mlp_hidden_act relu2): w13 is the up projection alone (N the intermediate) and doActivation reads N per row.
 // 0 is gated SiLU (w13 N 2·intermediate).

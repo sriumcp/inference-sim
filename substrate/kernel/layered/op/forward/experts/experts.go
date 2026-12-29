@@ -586,6 +586,8 @@ func marlinEP(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h
 	if l.Shape.Format == MXFP8 {
 		in, wflags, ip, hp = plan.DtypeFP8, mm.FlagMicroscaled, n, h
 		local[0], global[0] = tg, tg*ep
+	} else if l.Shape.Heads&shapeflag.MarlinGroupBlocks != 0 {
+		local[0], global[0] = tg, tg*ep
 	}
 	gemm := func(row facts.RowID, nn, kk int64, down bool) op.Problem {
 		// tl tokens over el experts leave an expert idle nearly as often as the group's tokens over all e do, at any spread.

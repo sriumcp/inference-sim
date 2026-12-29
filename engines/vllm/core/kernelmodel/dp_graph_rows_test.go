@@ -56,3 +56,19 @@ func TestEveryRankRunsInTheWidestRanksGraph(t *testing.T) {
 		t.Errorf("a widest rank of nine takes %d us, eight on every rank %d", nine, eight)
 	}
 }
+
+// GIVEN DeepSeek-V4-Pro's experts on Marlin, spread over eight ranks
+// WHEN vLLM v0.25 and v0.26 run the same decode step
+// THEN v0.25 takes longer where the group's tokens over one rank's experts ask for taller blocks than those experts fill, and
+// the same where they do not.
+func TestMarlinsBlocksGrowWithTheGroupUpToV025(t *testing.T) {
+	const marlin = ", moe_backend: marlin, compilation_config: {cudagraph_mode: FULL_DECODE_ONLY}"
+	old, new := v4DP(t, "h200", "deepseek-v4-v0.25", marlin), v4DP(t, "h200", "deepseek-v4-v0.26", marlin)
+	held := func(n int) []int { return []int{n, n, n, n, n, n, n, n} }
+	if a, b := lockstep(old, held(1)...), lockstep(new, held(1)...); a != b {
+		t.Errorf("one request a rank: %d us at v0.25, %d at v0.26", a, b)
+	}
+	if a, b := lockstep(old, held(32)...), lockstep(new, held(32)...); float64(a) < 1.05*float64(b) {
+		t.Errorf("32 requests a rank: %d us at v0.25, %d at v0.26", a, b)
+	}
+}

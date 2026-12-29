@@ -329,6 +329,9 @@ func (f *forwardBuilder) dsv4Experts(v20, v21 bool) (dsv4ExpertsKernel, error) {
 		return dsv4ExpertsKernel{}, fmt.Errorf("layer 6 (engine lowering): at the pin DeepSeek-V4's MXFP4 experts on this part run the %s backend, which the "+
 			"layered forward does not price; it lowers Humming and Marlin", f.mxfp4)
 	}
+	if moe == rowMarlinMoE && f.ep > 1 && f.build.MarlinGroupBlocks {
+		moeShape.Heads |= shapeflag.MarlinGroupBlocks
+	}
 	return dsv4ExpertsKernel{row: moe, shape: moeShape, mega: mega}, nil
 }
 
