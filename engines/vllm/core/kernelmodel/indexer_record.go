@@ -8,6 +8,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 
 	"github.com/inference-sim/inference-sim/engines/vllm/core/rulepack/pack"
+	"github.com/inference-sim/inference-sim/engines/vllm/core/rulepack/v0_35"
 )
 
 // lowerIndexerKV is the catalog graph as the deployment's attention_config.indexer_kv_dtype
@@ -36,10 +37,17 @@ import (
 // every layer that reads it. Whether mxfp4 runs on the serving part is
 // the release's rule to resolve (pack.Pack.ResolveIndexerKVDType), which deepseekKVLayers applies.
 //
+// DeepSeek-V3.2's indexer, which the GLM-5 family runs, keeps one FP8 key and its scale a token in every layer that scores
+// (DeepseekV32IndexerCache, vllm/model_executor/models/deepseek_v2.py; Indexer, vllm/models/deepseek_v32/attention.py@3b3ffc97), in
+// uint8 whatever the cache dtype and indexer_kv_dtype. The catalog graph states no such cache, so the kernel is handed one.
+//
 // The receiver graph is not modified.
 func lowerIndexerKV(g *model.Graph, dtype string) *model.Graph {
 	if g == nil {
 		return g
+	}
+	if g.Global.Architecture == v0_35.ArchGlmMoeDsa {
+		return withV32IndexCache(g)
 	}
 	if dtype == "mxfp4" && deepseekIndexer(g.Global.Architecture) {
 		// The record each owned index cache takes, by name: an owner states its head_dim, and a
@@ -67,6 +75,30 @@ func lowerIndexerKV(g *model.Graph, dtype string) *model.Graph {
 		return n.HeadDim, c.Owned && n.Op == model.OpAttention && n.AttentionKind == model.AttentionGQA &&
 			n.HeadDim > 0 && c.BytesPerEntry == 2*n.HeadDim
 	})
+}
+
+// v32IndexRecord is whether c is the key cache withV32IndexCache states on n.
+func v32IndexRecord(n model.Node, c model.Cache) bool {
+	return n.HeadDim > 0 && c.BytesPerEntry == pack.IndexerRecordBytes("fp8", n.HeadDim)
+}
+
+// withV32IndexCache is g with the key cache of DeepSeek-V3.2's indexer on each scorer that states none.
+func withV32IndexCache(g *model.Graph) *model.Graph {
+	out := *g
+	out.LayerKinds = slices.Clone(g.LayerKinds)
+	for ki := range out.LayerKinds {
+		k := &out.LayerKinds[ki]
+		for ni, n := range k.Nodes {
+			if n.Op != model.OpAttention || n.AttentionKind != model.AttentionGQA || n.ReadsEngineKV() || n.HeadDim <= 0 || len(n.Caches) > 0 {
+				continue
+			}
+			if &k.Nodes[0] == &g.LayerKinds[ki].Nodes[0] {
+				k.Nodes = slices.Clone(k.Nodes)
+			}
+			k.Nodes[ni].Caches = []model.Cache{{Name: "index", Kind: model.CacheIndex, Owned: true, BytesPerEntry: pack.IndexerRecordBytes("fp8", n.HeadDim)}}
+		}
+	}
+	return &out
 }
 
 // deepseekIndexer reports whether an architecture builds its indexer's key cache through

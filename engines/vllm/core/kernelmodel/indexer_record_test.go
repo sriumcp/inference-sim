@@ -135,3 +135,44 @@ func TestMiniMaxM3NVFP4IndexerIsRefusedAsNotModelled(t *testing.T) {
 		t.Errorf("mxfp4: %v, want vLLM's refusal naming nvfp4 among the accepted", err)
 	}
 }
+
+// GIVEN GLM-5.3 in fp8 on eight H200s with its MTP module, where 21 of 78 layers and the module score an index
+// WHEN its cache is sized
+// THEN a token takes 656 packed bytes in each of the 79 latents and 132 in each of the 22 indexers, in one group of blocks, so
+// the pool holds as many tokens as its bytes divide into.
+func TestV32IndexersKeyCacheTakesItsShareOfTheMemory(t *testing.T) {
+	m := openDoc(t, `kind: Scenario
+name: glm
+model: glm-5.3
+engine: {kind: vllm}
+cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+---
+kind: Deployment
+name: glm
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 8, pp: 1, dp: 1}
+    engine: {kv_cache_dtype: fp8, max_model_len: 65536, block_size: 64, speculative_config: {method: mtp, num_speculative_tokens: 5}}
+`, true)
+	b, err := m.KVBudget()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := int64(64 * (79*656 + 22*132)); int64(b.PerBlockBytes) != want {
+		t.Errorf("a block of 64 tokens takes %d bytes, want %d", int64(b.PerBlockBytes), want)
+	}
+	runs, err := m.KVLayers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	perToken := 0
+	for _, r := range runs {
+		perToken += r.Count * r.NumKVHeads * r.HeadSize * r.ElemBytes
+	}
+	if want := 79*656 + 22*132; perToken != want {
+		t.Errorf("the engine's layers take %d bytes a token, want %d", perToken, want)
+	}
+}

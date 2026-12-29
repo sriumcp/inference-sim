@@ -235,6 +235,8 @@ type Model struct {
 	// requested one for the model's architecture, the chip's family and the TP width
 	// (rules.EngineRules.ResolveCacheDType), the key a cache record is read by (KVLayers).
 	cacheDType string
+	// latentCell is the plan's Cache.LatentCellBytes: a latent packed with its scales, 0 where it is plain elements.
+	latentCell int
 	// resolved is the pool's engine settings as its release resolves them (resolveEngine): for
 	// the pinned vLLM the batch settings a deployment leaves unstated, with each one's source.
 	resolved resolvedEngine
@@ -634,6 +636,7 @@ func fromDecoded(in latencykernel.Inputs, engine engineconfig.Engine, data *load
 		m.resolveDPLB = in.Rules.ResolveDPLoadBalancing
 		m.windowPages = in.Rules.WindowPagesPerRequest
 	}
+	m.latentCell = int(low.Plan.Cache.LatentCellBytes)
 	m.rules = reportRules(in)
 	m.routing = routingRecordOf(in.Routing)
 	// The graph the kernel priced: the scenario's, with a drafter named by

@@ -43,17 +43,20 @@ func openGLM(t *testing.T, fixture, hardware, line string) (*Model, error) {
 // a GLM-5 deployment that states none runs, and is priced and sized with, a one-byte cache on a
 // B200 and keeps the bf16 cache on a Hopper. A stated dtype is never changed.
 func TestAnUnstatedCacheDTypeOfAGLM5IsFP8OnSM10x(t *testing.T) {
-	const fixture = "glm-5-b200-fp8-sglang-tp8.yaml"
+	const (
+		fixture = "glm-5-b200-fp8-sglang-tp8.yaml"
+		index   = 78 * 64 * 132 // every layer's index keys, 132 bytes a token whatever the cache dtype (withV32IndexCache)
+	)
 	for _, c := range []struct {
 		name, hardware, stated, want string
 		perBlock                     int64
 	}{
-		{"unstated on SM10x", "b200", "", "fp8_e4m3", 2875392},
-		{"auto on SM10x", "b200", "auto", "fp8_e4m3", 2875392},
-		{"unstated on SM10x, B300", "b300", "", "fp8_e4m3", 2875392},
-		{"a stated fp8 stays fp8", "b200", "fp8", "fp8", 2875392},
-		{"a stated bfloat16 stays bfloat16", "b200", "bfloat16", "bfloat16", 5750784},
-		{"unstated on SM9x", "h200", "", "", 5750784},
+		{"unstated on SM10x", "b200", "", "fp8_e4m3", 2875392 + index},
+		{"auto on SM10x", "b200", "auto", "fp8_e4m3", 2875392 + index},
+		{"unstated on SM10x, B300", "b300", "", "fp8_e4m3", 2875392 + index},
+		{"a stated fp8 stays fp8", "b200", "fp8", "fp8", 2875392 + index},
+		{"a stated bfloat16 stays bfloat16", "b200", "bfloat16", "bfloat16", 5750784 + index},
+		{"unstated on SM9x", "h200", "", "", 5750784 + index},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, err := openGLM(t, fixture, c.hardware, c.stated)

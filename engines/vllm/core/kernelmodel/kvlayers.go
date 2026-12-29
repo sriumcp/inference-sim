@@ -24,6 +24,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/engines/vllm/core/engineconfig"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/rulepack/pack"
+	"github.com/inference-sim/inference-sim/engines/vllm/core/rulepack/v0_35"
 )
 
 // KVLayerRun is a run of consecutive attention layers of one KV cache spec, in core/vllm's
@@ -88,7 +89,7 @@ func (m *Model) KVLayers() ([]KVLayerRun, error) {
 
 // serving is what the layers' caches turn on beside the graph and the pool.
 func (m *Model) serving(runner string) deepseekServing {
-	return deepseekServing{runner: runner, family: m.id.capabilityMajor, cacheDType: m.cacheDType,
+	return deepseekServing{runner: runner, family: m.id.capabilityMajor, cacheDType: m.cacheDType, latentCell: m.latentCell,
 		indexer: m.indexerRules, paging: m.pagingRules, mamba: m.resolved.mamba, mambaErr: m.resolved.mambaErr}
 }
 
@@ -236,6 +237,8 @@ func kvLayersRead(g *model.Graph, pool deployment.Pool, engine engineconfig.Engi
 	}
 	// windowedMLA is a stack with a sliding-window MLA layer (Hy4-flash's), whose sparse-MLA
 	// layers are mapped by their latent record.
+	// v32 is a stack of the GLM-5 family's, whose indexer keeps a key cache of its own beside the latent (withV32IndexCache).
+	v32 := g.Global.Architecture == v0_35.ArchGlmMoeDsa
 	windowedMLA := false
 	for _, id := range g.Stack.Expand() {
 		for _, n := range kinds[id].Nodes {
@@ -306,7 +309,7 @@ func kvLayersRead(g *model.Graph, pool deployment.Pool, engine engineconfig.Engi
 				}
 				continue
 			}
-			if windowedMLA && n.AttentionKind == model.AttentionSparseMLA && len(n.Caches) == 0 {
+			if (windowedMLA || v32) && n.AttentionKind == model.AttentionSparseMLA && len(n.Caches) == 0 {
 				// Beside sliding-window MLA layers each sparse-MLA layer registers its latent as an
 				// MLAAttentionSpec, under SlidingWindowManager on a window layer
 				// (MLAAttention.get_kv_cache_config, vllm/model_executor/layers/attention/mla_attention.py:
@@ -314,9 +317,9 @@ func kvLayersRead(g *model.Graph, pool deployment.Pool, engine engineconfig.Engi
 				if !n.ReadsEngineKV() {
 					continue
 				}
-				record, err := windowedMLARecord(ds.cacheDType, g, n.HeadDim)
+				record, err := ds.latentRecord(g, n.HeadDim)
 				if err != nil {
-					return nil, fmt.Errorf("layer kind %s: sliding-window MLA: %w", id, err)
+					return nil, fmt.Errorf("layer kind %s: its latent: %w", id, err)
 				}
 				r := KVLayerRun{Count: 1, Spec: "mla", NumKVHeads: 1, HeadSize: record, ElemBytes: 1,
 					TokensPerState: 1}
@@ -358,6 +361,10 @@ func kvLayersRead(g *model.Graph, pool deployment.Pool, engine engineconfig.Engi
 					// symmetric one (MiMo-V2's window layers, a value head narrower than the key head).
 					r.StateBytes = statedHeadBytes(n, c, ds.cacheDType, g)
 				case c.Kind == model.CacheIndex && c.Owned && n.AttentionKind == model.AttentionGQA:
+					if v32IndexRecord(n, c) { // an MLAAttentionSpec of 132 uint8 (withV32IndexCache)
+						r.Spec, r.NumKVHeads, r.HeadSize, r.ElemBytes = "indexer", 1, c.BytesPerEntry, 1
+						continue
+					}
 					b, err := m3IndexerElemBytes(engine.IndexerKVDType, c, n.HeadDim)
 					if err != nil {
 						return nil, fmt.Errorf("layer kind %s: %w", id, err)
@@ -427,6 +434,13 @@ func kvLayersRead(g *model.Graph, pool deployment.Pool, engine engineconfig.Engi
 				}
 				r := KVLayerRun{Count: 1, Spec: "full", NumKVHeads: max(n.NumKVHeads/tp, 1), HeadSize: n.HeadDim,
 					Draft: true}
+				if v32 && n.AttentionKind == model.AttentionSparseMLA && len(n.Caches) == 0 {
+					record, err := ds.latentRecord(g, n.HeadDim)
+					if err != nil {
+						return nil, fmt.Errorf("drafter layer kind %s: %w", id, err)
+					}
+					r.Spec, r.NumKVHeads, r.HeadSize, r.ElemBytes, r.TokensPerState = "mla", 1, record, 1, 1
+				}
 				// The drafter's attention is mapped as the target's is: an owned window ring or KV
 				// cache of the node's own kind sets its value width; any other cache is not mapped.
 				for _, c := range n.Caches {
@@ -438,6 +452,10 @@ func kvLayersRead(g *model.Graph, pool deployment.Pool, engine engineconfig.Engi
 						// The MTP module is a decoder layer built with a sparse attention (MiniMaxM3DecoderLayer
 						// force_sparse_attn, vllm/models/minimax_m3/nvidia/mtp.py), so it registers the indexer's
 						// key cache as a target sparse layer does, marked the drafter's.
+						if v32IndexRecord(n, c) { // an MLAAttentionSpec of 132 uint8 (withV32IndexCache)
+							r.Spec, r.NumKVHeads, r.HeadSize, r.ElemBytes = "indexer", 1, c.BytesPerEntry, 1
+							continue
+						}
 						b, err := m3IndexerElemBytes(engine.IndexerKVDType, c, n.HeadDim)
 						if err != nil {
 							return nil, fmt.Errorf("drafter layer kind %s: %w", id, err)
@@ -451,7 +469,7 @@ func kvLayersRead(g *model.Graph, pool deployment.Pool, engine engineconfig.Engi
 					r.Spec, r.SlidingWindow = "sliding_window", n.Window
 				}
 				mlaLatent(&r, n, hybridMLA)
-				if r.Spec == "mla" && hasPackedDSA(g) {
+				if r.Spec == "mla" && !v32 && hasPackedDSA(g) {
 					// A dense MLA drafter's latent shares the packed row with the target's: its page
 					// is stated, not taken from the memory model's remainder (as the target's is).
 					elem, err := attentionElemBytes(engine.CacheDType, g)
@@ -515,6 +533,14 @@ func statedHeadBytes(n model.Node, c model.Cache, cacheDType string, g *model.Gr
 func slidingMLA(n model.Node) bool {
 	return n.AttentionKind == model.AttentionSparseMLA && n.Window > 0 && n.IndexTopK == 0 && n.CompressRatio < 2 &&
 		len(n.Caches) == 0
+}
+
+// latentRecord is the bytes a token's latent takes: the cell the attention backend packs, or windowedMLARecord's.
+func (ds deepseekServing) latentRecord(g *model.Graph, headDim int) (int, error) {
+	if ds.latentCell > 0 && g.Global.Architecture == v0_35.ArchGlmMoeDsa {
+		return ds.latentCell, nil
+	}
+	return windowedMLARecord(ds.cacheDType, g, headDim)
 }
 
 // windowedMLARecord is the latent record, in bytes a token, of a sparse-MLA layer in a stack with
@@ -589,6 +615,8 @@ type deepseekServing struct {
 	// for the architecture, family and TP (enginefacts.EngineRules.ResolveCacheDType), which picks a
 	// cache's record (V4.1's compressed cache is NVFP4 under nvfp4_ds_mla).
 	cacheDType string
+	// latentCell is the bytes of a latent packed with its scales (fp8_ds_mla), 0 where the backend stores plain elements.
+	latentCell int
 	// indexer resolves attention_config.indexer_kv_dtype for the DeepSeek indexer; nil when the
 	// release's rules carry no such rule.
 	indexer indexerKVDTypeRules
