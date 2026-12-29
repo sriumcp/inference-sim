@@ -95,6 +95,8 @@ func TestOfFillsEverySetting(t *testing.T) {
 	e.Env["VLLM_USE_FLASHINFER_SAMPLER"] = "0"
 	e.Env["VLLM_USE_BREAKABLE_CUDAGRAPH"] = "1"
 	e.Env[BeamAlwaysConstrainOutputEnv] = "0"
+	// Only the one sampling method that draws sets the setting.
+	e.Speculative.DraftSampleMethod = "probabilistic"
 	var missing []string
 	zeroes(reflect.ValueOf(Of(e)), "Settings", &missing)
 	noKey := map[string]bool{
