@@ -99,7 +99,12 @@ var (
 	GroupQuantRow = Row{"vllm-csrc", "_C.per_token_group_fp8_quant"}
 	// ScaledMMRow is CUTLASS scaled_mm, which a per-channel fp8 entry and a block-FP8 entry both name.
 	ScaledMMRow = Row{"vllm-csrc", "_C.cutlass_scaled_mm"}
+	// bmmFP8Row is cuBLASLt, which FlashInfer's bmm_fp8 calls for a per-tensor fp8 entry (csrc/bmm_fp8.cu); its fp8 product
+	// was read on compute capability 10 alone (motif/gemm Cublas).
+	bmmFP8Row = Row{"cublas", "cublasLtMatmul[precompiled]"}
 )
+
+const sm100 = "sm_100a"
 
 // swapRows is the dynamic kernel's switch (scaled_mm/flashinfer.py:309@3b3ffc97: input.shape[0] < 32).
 const swapRows = 32
@@ -170,7 +175,8 @@ func gemm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst [
 	// FlashInferRow or DeepGEMMRow is told apart by its row; on ScaledMMRow, which both run, the entry
 	// is read as per-channel, and the engine lowering refuses to state a block-FP8 CUTLASS entry of
 	// that depth (the vLLM engine's lowering, fp8BlockLinearRow).
-	if l.Shape.Format == FP8PerTensor || l.Shape.Format == FP8PerChannel(l.Shape.K) && row != FlashInferRow && row != DeepGEMMRow && row != TRTRow && row != BlockwiseRow {
+	if l.Shape.Format == FP8PerTensor && (row == ScaledMMRow || row == bmmFP8Row && l.KernelImpl.Arch == sm100) ||
+		l.Shape.Format == FP8PerChannel(l.Shape.K) && row != FlashInferRow && row != DeepGEMMRow && row != TRTRow && row != BlockwiseRow {
 		// The activation arrives fp8 with per-token scales, or one for all (quantized by the producing kernel or an
 		// act_quant entry); the entry's row runs the scaled GEMM.
 		s := motif.Shape{M: m, N: int64(l.Shape.N), K: int64(l.Shape.K), In: plan.DtypeFP8, Out: plan.DtypeBF16,
@@ -184,7 +190,7 @@ func gemm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m int64, dst [
 		return Fused(o, l, in, m, int64(l.Shape.N), int64(l.Shape.K), forward.GraphFlag(l, c.Launch), dst), nil
 	}
 	if l.Shape.Format != bf16 {
-		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d) stores %+v; the dense linear roles price bf16, per-tensor FP8 and block-FP8 weights", l.Role, l.Layer, l.Shape.Format)
+		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d) stores %+v; the dense linear roles price bf16, block-FP8 and, on the rows read for it, per-tensor FP8 weights", l.Role, l.Layer, l.Shape.Format)
 	}
 	s := motif.Shape{M: m, N: int64(l.Shape.N), K: int64(l.Shape.K), In: plan.DtypeBF16, Out: plan.DtypeBF16,
 		Flags: forward.GraphFlag(l, c.Launch)}
