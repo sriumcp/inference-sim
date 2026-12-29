@@ -196,15 +196,15 @@ func TestScore_A10_TritonPtxasPathStaysUnscorableWithItsReason(t *testing.T) {
 	}
 }
 
-// GIVEN a gpt-oss cell WHEN its release built triton_kernels v3.6.0 and runs it (Hopper, no Marlin), or FlashInfer 0.6.8 (Blackwell), THEN the scenario names
+// GIVEN a gpt-oss cell WHEN its release built triton_kernels v3.6.0 and runs it (Hopper, no Marlin), or tunes FlashInfer's experts otherwise than the pin (Blackwell), THEN the scenario names
 // that build, and otherwise it states none.
 func TestScore_TritonKernelsFollowTheRunRelease(t *testing.T) {
 	for _, tc := range []struct {
 		version, hardware, marlin string
 		want                      string
 	}{
-		{"0.16.0", "h200", "", "gpt-oss-v0.16"}, {"0.15.1", "h100", "1", "gpt-oss-v0.16"}, {"0.15.1", "b200", "", "gpt-oss-v0.16"}, {"0.20.2", "b200", "", ""}, {"0.17.0", "h200", "", ""}, {"0.18.0", "h200", "", "triton-kernels-v3.6.0"}, {"0.21.0", "h100", "", "triton-kernels-v3.6.0-rebuild"}, {"0.22.0", "h200", "", ""},
-		{"0.20.2", "h200", "1", ""}, {"0.21.0", "b200", "", "flashinfer-0.6.8"}, {"0.21.0", "b300", "", "flashinfer-0.6.8"}, {"0.22.0", "b200", "", ""},
+		{"0.16.0", "h200", "", "gpt-oss-v0.16"}, {"0.15.1", "h100", "1", "gpt-oss-v0.16"}, {"0.15.1", "b200", "", "gpt-oss-v0.16"}, {"0.20.2", "b200", "", "flashinfer-tunes-powers"}, {"0.17.0", "h200", "", ""}, {"0.18.0", "h200", "", "triton-kernels-v3.6.0"}, {"0.21.0", "h100", "", "triton-kernels-v3.6.0-rebuild"}, {"0.22.0", "h200", "", ""},
+		{"0.20.2", "h200", "1", ""}, {"0.21.0", "b200", "", "flashinfer-0.6.8"}, {"0.21.0", "b300", "", "flashinfer-0.6.8"}, {"0.22.0", "b200", "", "flashinfer-tunes-to-capture"},
 	} {
 		c := a1Cell(nil)
 		c.Model, c.Version, c.Hardware, c.Env = "gpt-oss-120b", tc.version, tc.hardware, map[string]any{}
@@ -242,7 +242,7 @@ func TestScore_GptOssRunsMarlinWhereItsReleaseHoldsNoTritonKernels(t *testing.T)
 // release's layer, and for a later release it states no build.
 func TestScore_MiniMaxLayerFollowsTheRunRelease(t *testing.T) {
 	for _, tc := range []struct{ model, version, want string }{
-		{"minimax-m2.5", "0.16.0", "minimax-m2-v0.16"}, {"minimax-m2.5", "0.19.0", "minimax-m2-v0.20"}, {"minimax-m2.5", "0.21.0", "minimax-m2-v0.22"}, {"minimax-m2.5", "0.22.1", "minimax-m2-v0.22"},
+		{"minimax-m2.5", "0.16.0", "minimax-m2-v0.16"}, {"minimax-m2.5", "0.19.0", "minimax-m2-v0.20"}, {"minimax-m2.5", "0.21.0", "minimax-m2-v0.21"}, {"minimax-m2.5", "0.22.1", "minimax-m2-v0.22"},
 		{"minimax-m2.5", "0.23.0", "minimax-m2-v0.23"}, {"minimax-m2.5", "0.25.0", "minimax-m2-v0.25"},
 		{"minimax-m2.5", "0.26.0", ""}, {"minimax-m2.5", "0.35.0", ""},
 	} {

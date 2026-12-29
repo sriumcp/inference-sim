@@ -110,6 +110,7 @@ func (r Release) layers(u ReleaseUse) (ReleaseSetting, bool) {
 	const fuse = "vLLM source by release: vllm/config/vllm.py OPTIMIZATION_LEVEL_02 fuse_allreduce_rms (False at v0.16.0, enable_allreduce_rms_fusion at v0.17.0)"
 	const cutlass = "vLLM source by release: vllm/model_executor/kernels/linear/__init__.py _POSSIBLE_NVFP4_KERNELS (FlashInfer's CUTLASS kernel first up to v0.23, its CuTe DSL one from v0.24.0)"
 	const requires = "vLLM source by release: requirements/cuda.txt flashinfer-python (0.6.12 at v0.24.0, 0.6.13 at v0.25.0, 0.6.14 at v0.26.0, 0.6.16.post3 at v0.27.0)"
+	const tuner = "vLLM source by release: requirements/cuda.txt flashinfer-python (0.6.8.post1 at v0.20.2, 0.6.11.post2 at v0.22.1), fused_moe/experts/trtllm_mxfp4_moe.py tune_max_num_tokens"
 	name, linears := "", ""
 	if u.Capability == blackwell {
 		linears = map[int]string{24: BuildLinears0612, 25: BuildLinears0613, 26: BuildLinears0614, 27: BuildLinears0616}[r.Minor]
@@ -121,6 +122,8 @@ func (r Release) layers(u ReleaseUse) (ReleaseSetting, bool) {
 			name = BuildMiniMaxM2v016
 		case r.Minor <= 20:
 			name = BuildMiniMaxM2v020
+		case r.Minor == 21:
+			name = BuildMiniMaxM2v021
 		case r.Minor <= 22:
 			name = BuildMiniMaxM2v022
 		case r.Minor <= 23:
@@ -155,6 +158,8 @@ func (r Release) layers(u ReleaseUse) (ReleaseSetting, bool) {
 			name = BuildKimiK2v022
 			if r.Minor == 20 {
 				name = BuildKimiK2v020
+			} else if r.Minor == 21 {
+				name = BuildKimiK2v021
 			}
 			return build("tokenizer_library", name, "PyPI: transformers 5.6.0 to 5.10.4 were current when v0.20.0 to v0.22.1 shipped; tokenization_kimi.py encode hands a call with keyword arguments to transformers' own")
 		}
@@ -184,6 +189,10 @@ func (r Release) layers(u ReleaseUse) (ReleaseSetting, bool) {
 			return build("allreduce_norm_fusion", BuildGptOssV016, fuse)
 		case r.Minor == 21 && u.Capability == blackwell:
 			return build("flashinfer_experts", BuildFlashInfer068, "InferenceX server logs: v0.21.0 \"Skipping FlashInfer autotune because it is disabled\"; v0.15.1, v0.20.2 and v0.22.0 run it")
+		case r.Minor <= 20 && u.Capability == blackwell:
+			return build("flashinfer_experts", BuildTunesPowers, tuner)
+		case r.Minor >= 22 && r.Minor <= 27 && u.Capability == blackwell:
+			return build("flashinfer_experts", BuildTunesToCapture, tuner)
 		case r.Minor >= 18 && r.Minor <= 21 && u.Capability == hopper && !u.Marlin:
 			name = BuildTritonKernels36
 			if r.Minor >= 20 {

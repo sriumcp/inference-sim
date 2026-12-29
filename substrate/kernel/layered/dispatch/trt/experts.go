@@ -19,8 +19,8 @@ import (
 // enable_flashinfer_autotune at optimization levels 1 to 3, v1 warmup/kernel_warmup.py flashinfer_autotune), so a
 // step runs the configuration that timed fastest, not FlashInfer's default. Off is the untuned default, which
 // the public kernel rows measure.
-// It holds for 4-bit weights, whose launcher takes its candidates from the same rule (FP4BlockScaleLauncher). With FP8 weights the opened B200 runs of MiniMax-M2.5 need a prefill at least as
-// slow as the default configuration's rows (PREREG4 amendment Z), so no tuned configuration is assumed there.
+// An entry whose lowering states no tuner (op/forward/experts TunedBelow, TunedAbove) runs a tuned configuration with 4-bit
+// weights alone.
 var TRTAutotuned = true
 
 // TRTTile is selectDefaultTileN (csrc/trtllm_fused_moe_kernel_launcher.cu:1091-1165, flashinfer v0.7.6.post1),
@@ -72,9 +72,9 @@ func Experts(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error) {
 		return dispatch.KernelChoice{}, err
 	}
 	n := TRTTile(max(s.M, 1), s.Batch, local, largest)
-	if TRTAutotuned && (s.In == plan.DtypeMXFP4 || s.In == plan.DtypeNVFP4) && s.Flags&mm.FlagUntuned == 0 {
-		if s.Wide[0] > 0 { // the tokens the tuner timed the step's configuration at (op/forward/experts TunedBelow)
-			s.M, s.Fresh = s.Wide[0], 0
+	if TRTAutotuned && (s.Wide[0] > 0 || s.In == plan.DtypeMXFP4 || s.In == plan.DtypeNVFP4) && s.Flags&mm.FlagUntuned == 0 {
+		if s.Wide[0] > 0 { // the tokens the tuner timed the step's configuration at, evenly routed
+			s.M, s.Fresh, s.Busy, s.Alike, s.Spread, s.SpreadGrowth = s.Wide[0], 0, 0, 0, 0, 0
 		}
 		lo, hi := trtCandidates(max(s.M, 1), s.Batch, local, largest)
 		i, err := mm.TRTTile(&s, int(q.Ctx.SMs), lo, hi)

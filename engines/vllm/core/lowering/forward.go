@@ -312,6 +312,7 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		chain, update = hostSyncChainPerRequest, hostSyncUpdatePerRequest
 	}
 	linkLaunches(p, build, arch)
+	tuneExperts(p, build)
 	p.HostActions = plan.HostActions{Async: async,
 		Chain: hostChain, ChainPerRequest: chain, Update: hostUpdate, UpdatePerRequest: update,
 		Pieces: pieces, PieceGlue: hostPieceGlue, EagerAttention: eagerAttention, Admission: admissionWork(build)}

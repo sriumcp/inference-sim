@@ -260,6 +260,7 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 		ends := func(l *plan.LoweredLayer) plan.LaunchEnds { return endsOf(l, rel) }
 		plan.LinkLaunches(low.Plan.Forward, ends)
 		plan.LinkLaunches(low.Plan.DraftLayers, ends)
+		tuneExperts(&low.Plan, &res.Args, rel)
 		// A block drafter's head samples inside its captured pass, and one fused kernel accepts its block into buffers made
 		// beforehand (dflash_worker_v2.py _next_accept_bonus_buffers), so only a drafter of one pass a token settles so.
 		low.Plan.Drafts.SettlesOnDevice = low.Plan.Drafts.Chain > 0 && !draftsBlock(&res.Args)

@@ -77,12 +77,12 @@ func TestTheTunedTileIsTheFastest(t *testing.T) {
 // GIVEN FlashInfer's MXFP4 experts of a server that tuned at start-up, one that tuned at other tokens than the step's, and one
 // that did not tune
 // WHEN Layer 4 picks their configurations
-// THEN a step whose configuration was tuned at m tokens runs the one a step of m tokens runs, whatever its own tokens, and
+// THEN a step whose configuration was tuned at m tokens runs the one a step of m evenly routed tokens runs, whatever its own, and
 // the untuned server runs FlashInfer's default.
 func TestTheExpertsRunTheConfigurationTheirServerTuned(t *testing.T) {
-	pick := func(tokens, tunedAt int64, flags uint32) uint16 {
+	pick := func(tokens, tunedAt, spread int64, flags uint32) uint16 {
 		q := &dispatch.Query{Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGroupedGEMM, Shape: motif.Shape{M: tokens, N: 3072,
-			K: 7168, Batch: 6, Groups: 384, Spread: 200, In: plan.DtypeMXFP4, Out: plan.DtypeFP8, Flags: flags, Wide: [3]int64{tunedAt}}},
+			K: 7168, Batch: 6, Groups: 384, Spread: spread, In: plan.DtypeMXFP4, Out: plan.DtypeFP8, Flags: flags, Wide: [3]int64{tunedAt}}},
 			Ctx: dispatch.Ctx{SMs: 148}}
 		c, err := trt.Experts(q, nil)
 		if err != nil {
@@ -93,12 +93,12 @@ func TestTheExpertsRunTheConfigurationTheirServerTuned(t *testing.T) {
 	differ := false
 	for _, tokens := range []int64{1, 100, 511, 1023, 2047, 8192} {
 		for m := int64(1); m <= 2048; m *= 2 {
-			if got, want := pick(tokens, m, 0), pick(m, 0, 0); got != want {
+			if got, want := pick(tokens, m, 200, 0), pick(m, 0, 0, 0); got != want {
 				t.Errorf("%d tokens tuned at %d: tile %d, want %d", tokens, m, got, want)
 			}
-			differ = differ || pick(tokens, m, 0) != pick(tokens, 0, 0)
+			differ = differ || pick(tokens, m, 200, 0) != pick(tokens, 0, 200, 0)
 		}
-		if got, want := int64(pick(tokens, 0, mm.FlagUntuned)), trt.TRTTile(tokens, 6, 384, 256); got != want {
+		if got, want := int64(pick(tokens, 0, 200, mm.FlagUntuned)), trt.TRTTile(tokens, 6, 384, 256); got != want {
 			t.Errorf("%d tokens untuned: tile %d, want the default %d", tokens, got, want)
 		}
 	}

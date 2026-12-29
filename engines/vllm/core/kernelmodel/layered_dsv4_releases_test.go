@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 )
 
 const (
@@ -13,9 +14,14 @@ const (
 	dsv4V20 = ", vllm_build: deepseek-v4-v0.20"
 )
 
-// startUpTuned makes every experts entry's configuration the one a tuner picks at the step's own tokens.
+// startUpTuned makes every experts entry's configuration the one the latest FlashInfer's tuner picks for the step's tokens.
 func startUpTuned(p *plan.PoolPlan) {
-	eachEntry(p, plan.RoleExperts, func(l *plan.LoweredLayer) { l.Shape.Heads &^= 16 | 32 })
+	eachEntry(p, plan.RoleExperts, func(l *plan.LoweredLayer) {
+		if l.Shape.Heads&(shapeflag.Untuned|shapeflag.TunedBelow) != 0 {
+			l.Shape.Heads = l.Shape.Heads&^(shapeflag.Untuned|shapeflag.TunedBelow) | shapeflag.TunedAbove
+			l.Shape.Window = 8192
+		}
+	})
 }
 
 func samePrice(a, b float64) bool { return a-b < 1e-9*b && b-a < 1e-9*b }
@@ -27,7 +33,7 @@ func samePrice(a, b float64) bool { return a-b < 1e-9*b && b-a < 1e-9*b }
 // at a power of two and another price at some size between two, neither gaining more than the 1.5% that two configurations can be
 // apart; a later release pays the same everywhere.
 func TestDSV4PaysForTheExpertConfigurationItsReleaseServes(t *testing.T) {
-	sizes := []int{1, 16, 64, 100, 256, 511, 512, 700, 900, 1023, 1024, 2047, 2048}
+	sizes := []int{1, 16, 33, 40, 64, 65, 100, 129, 256, 300, 400, 511, 512, 700, 900, 1023, 1024, 1500, 2047, 2048}
 	var steps [][]ReqShape
 	for _, n := range sizes {
 		steps = append(steps, prefills(1, n))

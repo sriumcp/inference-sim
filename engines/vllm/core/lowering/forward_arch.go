@@ -180,8 +180,6 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 		if f.build.RoutesTwice {
 			library |= shapeflag.OAIRebuild
 		}
-	case moe == rowTRTLLMMoE && f.build.UntunedExperts:
-		library = shapeflag.Untuned
 	}
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)

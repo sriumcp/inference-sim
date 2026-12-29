@@ -118,8 +118,18 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 			s.Busy = tl
 		}
 	}
-	if l.Shape.Heads&shapeflag.TunedBelow != 0 {
-		s.Wide[0] = tunedAt(s.M, int64(l.Shape.Window))
+	if l.Shape.Heads&(shapeflag.TunedBelow|shapeflag.TunedAbove) != 0 {
+		at, bound := below(s.M), int64(l.Shape.Window)
+		if l.Shape.Heads&shapeflag.TunedAbove != 0 {
+			at = above(s.M)
+		}
+		if bound > 0 && at > bound {
+			at = bound
+			if l.Shape.Heads&shapeflag.DefaultPast != 0 {
+				at, s.Flags = 0, s.Flags|mm.FlagUntuned
+			}
+		}
+		s.Wide[0] = at
 	}
 	mega := l.Shape.Heads&shapeflag.MegaMoE != 0
 	if mega {
@@ -149,12 +159,19 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	return modular(o, l, t, k, h, e, g, s.M, experts, dst)
 }
 
-// tunedAt is the largest power of two of at most tokens and, where bound is positive, at most bound.
-func tunedAt(tokens, bound int64) int64 {
-	if bound > 0 {
-		tokens = min(tokens, bound)
+// below is the largest power of two of at most tokens (last_positive_power_of_2).
+func below(tokens int64) int64 { return 1 << (bits.Len64(uint64(max(tokens, 1))) - 1) }
+
+// above is the count of FlashInfer's finer list that a step of tokens rounds up to (map_to_hybrid_bucket): a power of two up to
+// 256, then a multiple of 256 up to 2,048 and of 512 up to 4,096, then a power of two again.
+func above(tokens int64) int64 {
+	switch tokens = max(tokens, 1); {
+	case tokens <= 256 || tokens > 4096:
+		return 1 << bits.Len64(uint64(tokens-1))
+	case tokens <= 2048:
+		return (tokens + 255) / 256 * 256
 	}
-	return 1 << (bits.Len64(uint64(max(tokens, 1))) - 1)
+	return (tokens + 511) / 512 * 512
 }
 
 // modular is the launches the modular TRT-LLM classes make around FlashInfer's call: the top-k over this rank's t tokens

@@ -7,6 +7,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/units"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
+	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/experts"
@@ -112,6 +113,41 @@ func TestAStepRoundsDownToATunedPowerOfTwo(t *testing.T) {
 		below.Desc.Shape.Wide[0] = 0
 		if below.Desc != own.Desc {
 			t.Fatalf("%d tokens: %+v differs from %+v in more than its tuning", tok, below.Desc, own.Desc)
+		}
+	}
+}
+
+// GIVEN an experts entry of a FlashInfer that rounds a step up in its finer list, in an engine whose tuner stopped at 1,024 tokens
+// WHEN steps of every size are lowered
+// THEN each states the next count of the list, and one past the tuner's last runs the last one's configuration, or the default
+// where the engine looks for its own.
+func TestAStepRoundsUpToATunedCount(t *testing.T) {
+	const limit = 1024
+	at := func(heads, tok int) op.Problem {
+		l := plan.LoweredLayer{Role: plan.RoleExperts, KernelImpl: impl(experts.TRTLLM, plan.PrimMoEGroupedGEMM),
+			Shape: plan.PrimitiveShape{M: 6, N: 3072, K: 7168, Experts: 384, Format: experts.MXFP4, Heads: 1 | shapeflag.TunedAbove | heads, KVHeads: 1, Window: limit}}
+		p := &plan.PoolPlan{Forward: []plan.LoweredLayer{l}}
+		o, err := forward.New(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps, err := o.Counts(&p.Forward[0], &op.Counts{Tokens: tok, Padded: tok, Requests: tok, Launch: plan.LaunchGraph}, nil)
+		if err != nil || len(ps) != 1 {
+			t.Fatalf("%d problems, %v", len(ps), err)
+		}
+		return ps[0]
+	}
+	for tok, want := range map[int]int64{1: 1, 3: 4, 128: 128, 129: 256, 256: 256, 257: 512, 512: 512, 513: 768, 1024: 1024} {
+		if got := at(shapeflag.DefaultPast, tok).Desc.Shape; got.Wide[0] != want || got.Flags&mm.FlagUntuned != 0 {
+			t.Errorf("%d tokens run the configuration tuned at %d (flags %b), want %d", tok, got.Wide[0], got.Flags, want)
+		}
+	}
+	for _, tok := range []int{1025, 5000, 9000} {
+		if last := at(0, tok).Desc.Shape; last.Wide[0] != limit || last.Flags&mm.FlagUntuned != 0 {
+			t.Errorf("%d tokens run the configuration tuned at %d (flags %b), want the last, %d", tok, last.Wide[0], last.Flags, limit)
+		}
+		if past := at(shapeflag.DefaultPast, tok).Desc.Shape; past.Wide[0] != 0 || past.Flags&mm.FlagUntuned == 0 {
+			t.Errorf("%d tokens run the configuration tuned at %d (flags %b), want the default", tok, past.Wide[0], past.Flags)
 		}
 	}
 }

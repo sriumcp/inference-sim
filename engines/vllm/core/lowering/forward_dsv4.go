@@ -318,16 +318,6 @@ func (f *forwardBuilder) dsv4Experts(v20, v21 bool) (dsv4ExpertsKernel, error) {
 			if (v21 || v20) && !mega {
 				moeShape.Heads |= shapeflag.PackInTorch
 			}
-			// v0.21.0 leaves FlashInfer's start-up tuning off (config/vllm.py enable_flashinfer_autotune False at levels 0
-			// to 2, kernel_warmup.py); v0.20's FlashInfer 0.6.8 times the powers of two up to the capture ceiling
-			// (tune_max_num_tokens, trtllm_mxfp4_moe.py) and serves a step at the one below its tokens.
-			if v21 && !mega {
-				moeShape.Heads |= shapeflag.Untuned
-			}
-			if v20 && !mega {
-				moeShape.Heads |= shapeflag.TunedBelow
-				moeShape.Window = max(f.eagerMin-1, 0)
-			}
 		}
 	case mxfp4Humming:
 		if f.ep > 1 && (v20 || v21) {

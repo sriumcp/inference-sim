@@ -60,6 +60,7 @@ func TestNamedReleaseRunsAsItsSettingsStatedOneByOne(t *testing.T) {
 		{"gpt-oss-120b", "b200", "v0.21.0", []string{"vllm_build: flashinfer-0.6.8", profiled, "max_cudagraph_capture_size: 128"}},
 		{"minimax-m2.5", "b200", "v0.17.0", []string{"vllm_build: minimax-m2-v0.20", profiled, "moe_backend: triton", "max_cudagraph_capture_size: 128"}},
 		{"kimi-k2.5", "h200", "v0.16.0", []string{"vllm_build: kimi-k2-v0.16", profiled, "moe_backend: marlin"}},
+		{"gpt-oss-120b", "b200", "v0.20.0", []string{"vllm_build: flashinfer-tunes-powers", profiled, "max_cudagraph_capture_size: 128"}},
 		{"glm-5", "h200", "v0.22.0", []string{profiled}},
 	} {
 		t.Run(tc.model+" "+tc.release, func(t *testing.T) {

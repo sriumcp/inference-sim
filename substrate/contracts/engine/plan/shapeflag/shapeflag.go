@@ -16,10 +16,12 @@ const OwnTokens = 1
 // trtllm_moe_pack_topk_ids_weights, one Triton kernel from v0.22.0. PackInTorch says the pack is v0.21.0's and before: a shift,
 // a cast and an or, each a launch.
 // GroupedSelection says that top-k is the grouped router's over the gate's bf16 scores (_moe_C.grouped_topk).
-// Untuned says FlashInfer's autotuner did not run at start-up, so its default configuration serves. TunedBelow says the
-// tuner timed powers of two of the tokens up to the entry's Window (0: no bound) and a step runs the configuration of the
-// largest it holds (flashinfer/fused_moe/core.py get_last_power_of_2_num_tokens_buckets and last_positive_power_of_2 at
-// 0.6.8.post1; from 0.6.11 the buckets are finer and a step rounds up).
+// Untuned says FlashInfer's autotuner did not run at start-up, so its default configuration serves. TunedBelow and TunedAbove
+// say it did, for a few token counts up to the entry's Window (0: no bound), with tokens routed evenly (torch.rand scores), and
+// that a step runs the configuration of one of them: TunedBelow of the largest power of two it holds (flashinfer/fused_moe/core.py
+// get_last_power_of_2_num_tokens_buckets and last_positive_power_of_2, up to 0.6.9), TunedAbove of the next count of a finer
+// list (get_hybrid_num_tokens_buckets and map_to_hybrid_bucket, from 0.6.10). A step past the Window runs the Window's
+// configuration, or with DefaultPast the default one: the engine asks for a count that was never timed (autotuner.py choose_one).
 // PaddedToTile says the engine pads the intermediate size to a work tile's 128 rows whatever the format (SGLang's
 // fused_moe_triton/layer.py); without it each format has its own multiple (vLLM's fused_moe/oracle, trtform.ExpertFormat.Inter).
 // MegaMoE says DeepGEMM's MegaMoE runs the experts of the data-parallel group, with the exchange of its tokens and results.
@@ -39,6 +41,8 @@ const (
 	// HandsOverRows: the call ends with its second product, and the layer's all-reduce adds each token's rows itself. That
 	// entry (RoleAllReduceNorm) states them: Shape.M the experts a token takes, Shape.KVHeads the ranks that share them.
 	HandsOverRows = 8192
+	TunedAbove    = 16384
+	DefaultPast   = 32768
 )
 
 // RouterGrouped is the entry's Shape.Heads for the grouped top-k router (use_grouped_topk,

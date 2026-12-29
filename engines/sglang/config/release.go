@@ -132,6 +132,11 @@ type Release struct {
 	// adds it in the experts' last reduction in decode graphs (SGLANG_ENABLE_MOE_DEFERRED_FINALIZE), v0.5.21 up to 192 tokens
 	// (SGLANG_MOE_DEFERRED_FINALIZE_MAX_TOKENS; AddsSharedAtAnySize before it).
 	AddsSharedApart, AddsSharedAtAnySize bool
+	// TunesPowersOfTwo: FlashInfer's autotuner times the experts at powers of two and a step runs the one below its tokens
+	// (0.6.8.post1); v0.5.12 takes 0.6.11.post1, with a finer list and the one above. NoRoutedTuning: it leaves the routed
+	// entry point out (_should_run_flashinfer_autotune), and NoDraftTuning a drafter's own formats (v0.5.15 adds a run for them,
+	// runner/flashinfer_autotune.py for_speculative_draft).
+	TunesPowersOfTwo, NoRoutedTuning, NoDraftTuning bool
 	// SerialDeepGEMM: DeepGEMM's products wait for the quantization before them to end; v0.5.13 turns its dependent launches on
 	// (environ.py SGLANG_DEEPGEMM_PDL).
 	SerialDeepGEMM bool
@@ -247,11 +252,12 @@ var changes = []change{
 		r.AllReduceBuild, r.FlashInferLinears, r.SerialFP4Quantizer = AllReduceWheel, "cutlass", true
 	}, "", ""},
 	{"v0.5.11", "v0.5.13", func(r *Release) { r.PadsAllHeads = true }, "", ""},
-	{"", "v0.5.11", func(r *Release) { r.TwoBlockScales = true }, "", ""},
+	{"", "v0.5.11", func(r *Release) { r.TwoBlockScales, r.TunesPowersOfTwo = true, true }, "", ""},
 	{"", "v0.5.12", func(r *Release) {
 		r.SerialDraftWorker, r.AwaitsVerify, r.NoBlackwellFlashInferVerify = true, true, true
 		r.LengthsOnGPU = nil
 		r.SerialDeepGEMM, r.CastsRoutingScores, r.ActivatesApart = true, true, true
+		r.NoRoutedTuning = true
 	}, "", ""},
 	{"v0.5.12", "v0.5.15", func(r *Release) { r.AllReduceBuild, r.FlashInferLinears = AllReduceV12, "0.6.12" }, "", ""},
 	{"", "v0.5.13", func(r *Release) {
@@ -261,6 +267,7 @@ var changes = []change{
 	{"v0.5.13", "v0.5.13", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla"} }, "", ""},
 	{"", "v0.5.14", func(r *Release) {
 		r.SplitQueryKeyNorm, r.OneCTATopK, r.OneShapeFewRows, r.NoDraftPrefillGraph = true, true, true, true
+		r.NoDraftTuning = true
 	}, "", ""},
 	{"v0.5.14", "v0.5.14", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha"} }, "", ""},
 	{"", "v0.5.15", func(r *Release) { r.NoFlashInferPrefill, r.SerialQuantizer = true, true }, "", ""},
