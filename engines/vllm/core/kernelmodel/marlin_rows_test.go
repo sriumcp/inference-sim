@@ -19,6 +19,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/engines/vllm/kernels/moe"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/coefficient"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered"
@@ -127,6 +128,9 @@ func marlinRowPrice(m *Model, r marlinRow, sets []*coefficient.Set) (float64, er
 	l := *ex
 	l.Layer = 0
 	l.Shape.M, l.Shape.N, l.Shape.K, l.Shape.Experts = r.Topk, r.I/r.TP, r.H, r.E
+	if l.KernelImpl.Library == "flashinfer" { // a timing outside a server runs FlashInfer's default configuration
+		l.Shape.Heads = l.Shape.Heads&^(shapeflag.TunedAbove|shapeflag.TunedBelow|shapeflag.DefaultPast) | shapeflag.Untuned
+	}
 	p.Forward = []plan.LoweredLayer{l}
 	ls, err := layers(&p)
 	if err != nil {
