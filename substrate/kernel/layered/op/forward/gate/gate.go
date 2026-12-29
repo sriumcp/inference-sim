@@ -67,4 +67,26 @@ func counts(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pro
 	return append(dst, op.Problem{Row: row, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: s}}), nil
 }
 
-func init() { forward.RegisterRole(plan.RoleGateFP32, forward.Role{Counts: counts}) }
+// topK is a gate whose choice runs in PyTorch (sglang layers/moe/topk.py fused_topk_torch_native@c4af57ff): the softmax over the
+// fp32 scores, the bias added, torch.topk, and the chosen scores gathered.
+func topK(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	n, k := int64(l.Shape.N), int64(l.Shape.K)
+	if n <= 0 || k <= 0 || k > n {
+		return dst, fmt.Errorf("layer 5 (operators): top-k entry (layer %d): %d of %d scores", l.Layer, k, n)
+	}
+	const fp32, index = 4, 8
+	t, row, g := max(o.Padded(c), 1), o.Row(l), forward.GraphFlag(l, c.Launch)
+	stream := func(elems, rd, wr, ops, sfu int64) op.Problem {
+		return op.Problem{Row: row, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemElementwise, Shape: motif.Shape{M: elems, N: rd, K: wr, Batch: ops, Groups: sfu, Flags: g}}}
+	}
+	return append(dst,
+		stream(t*n, t*n*fp32, t*n*fp32, 4, 1), // the maximum, the exponential of the difference, the sum and the scaling
+		stream(t*n, t*n*fp32, t*n*fp32, 1, 0),
+		op.Problem{Row: row, Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemReduction, Shape: motif.Shape{M: t, N: n, Batch: k, In: plan.DtypeFP32, Flags: g}}},
+		stream(t*k, t*k*(index+fp32), t*k*fp32, 1, 0)), nil
+}
+
+func init() {
+	forward.RegisterRole(plan.RoleGateFP32, forward.Role{Counts: counts})
+	forward.RegisterRole(plan.RoleTopK, forward.Role{Counts: topK})
+}

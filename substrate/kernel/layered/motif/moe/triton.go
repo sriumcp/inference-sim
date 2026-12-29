@@ -144,14 +144,14 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 	}
 	bytes := int64(s.In.Bits()) / 8
 	scaled := bytes == fp8 && g > 0
-	if s.Groups <= 0 || s.Batch <= 0 || s.N <= 0 || s.K <= 0 || !scaled && (bytes != bf16 || g != 0) {
+	if s.Groups <= 0 || s.Batch <= s.Sink || s.Sink < 0 || s.N <= 0 || s.K <= 0 || !scaled && (bytes != bf16 || g != 0) {
 		return dst, fmt.Errorf("fused_moe: shape %+v (block-FP8 or bf16 weights only)", s)
 	}
 	// Under expert parallelism (EPFlags) the rank holds Groups / width experts and every token is routed. The rows of other
 	// ranks' experts come first in the sorted rows, as expert -1's (moe_align_kernel.cu:98 topk_ids[i] + 1), and a block of
 	// them writes zeros and returns (filter_expert, write_zeros_to_output, fused_moe_triton_kernels.py:444-460@v0.5.14).
 	ep := EPOf(s.Flags)
-	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, Growth: s.SpreadGrowth, Fresh: s.Fresh, L: s.Groups / ep, Busy: s.Busy, Balanced: BalancedRouting}
+	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch - s.Sink, Sink: s.Sink, Spread: s.Spread, Growth: s.SpreadGrowth, Fresh: s.Fresh, L: s.Groups / ep, Busy: s.Busy, Balanced: BalancedRouting}
 	numel := r.Pairs()
 	own := numel
 	if ep > 1 {

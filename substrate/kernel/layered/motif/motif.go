@@ -206,6 +206,9 @@ type Shape struct {
 	// Own is how many of M this rank reads itself, where the launch carries its rows to the experts and back
 	// (DeepGEMM's MegaMoE); 0 is the mean rank's share.
 	Own int64
+	// Sink is how many of a grouped expert GEMM's Batch picks a token the engine sends to the rank's first expert with a zero
+	// weight, in place of a scored expert that computes nothing (moe.Routing.Sink; 0 elsewhere).
+	Sink int64
 	// Linked is whether the problem's first launch is a dependent one behind the problem before it (plan.LoweredLayer.Linked).
 	Linked bool
 	// Within is whether the problem's first launch is a phase of the launch before it (motif.Work.Within).

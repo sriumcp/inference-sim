@@ -48,6 +48,8 @@ type Routing struct {
 	// Busy above T, on a rank of an expert-parallel group (L < E), makes the statistics the busiest rank's: its
 	// rows are an even rank's at Busy tokens, and its experts with a row are busiest's (motif.Shape.Busy).
 	Busy int64
+	// Sink is rows a token that all go to the first of this rank's experts, beside the K it picks.
+	Sink int64
 }
 
 // uneven is whether the statistics are the busiest rank's.
@@ -208,11 +210,15 @@ func (r Routing) LocalPairs() float64 {
 	if r.uneven() {
 		t = r.Busy
 	}
-	return float64(t*r.K) * float64(r.local()) / float64(r.E)
+	return float64(t*r.K)*float64(r.local())/float64(r.E) + float64(r.T*r.Sink)
 }
 
 // Pairs is the token-expert rows the experts run: T·k (one rank, no expert parallelism).
-func (r Routing) Pairs() int64 { return r.T * r.K }
+func (r Routing) Pairs() int64 { return r.T * (r.K + r.Sink) }
+
+// sunk is the statistics of a rank whose first expert takes the sink's rows, from those of its experts without them: first is
+// what that expert has with add rows more, and each what one expert has without.
+func (r Routing) sunk(all, each, first float64) float64 { return all - each + first }
 
 // p is an expert's chance of being picked by one token, and its log and log complement.
 func (r Routing) p() (p, lp, lq float64) {
@@ -232,6 +238,11 @@ func (r Routing) Active() float64 {
 		}
 		had := free.Active()
 		return had + picks*(1-had/float64(r.local()))
+	}
+	if r.Sink > 0 {
+		r.Sink = 0
+		all := r.Active()
+		return r.sunk(all, all/float64(r.local()), 1)
 	}
 	if r.uneven() {
 		return r.busiest()
@@ -265,6 +276,11 @@ func (r Routing) Tiles(bm int64) float64 {
 			return free.Tiles(bm)
 		}
 		return free.Tiles(bm) + picks*(free.tiles(free.T, a, bm)-free.tiles(free.T, 0, bm))
+	}
+	if add := r.T * r.Sink; add > 0 {
+		r.Sink = 0
+		all := r.Tiles(bm)
+		return r.sunk(all, all/float64(r.local()), r.tiles(r.T, add, bm))
 	}
 	if r.uneven() {
 		// The busiest rank's rows over its own experts: an even rank's tiles at its rows, spread over the more

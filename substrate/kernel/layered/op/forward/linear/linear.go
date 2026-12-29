@@ -42,6 +42,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	mgemm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gemm"
+	mmla "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/mla"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
@@ -251,7 +252,18 @@ func quantThenGEMM(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, m, n,
 			Shape: motif.Shape{M: m, N: n, K: k, In: plan.DtypeFP8, Out: plan.DtypeBF16, Flags: gf}}}), nil
 }
 
+// Batched is torch.bmm: each token's Shape.Heads rows, each times a weight of its own, on cuBLAS as the latent attention's.
+func Batched(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	if l.Shape.N <= 0 || l.Shape.K <= 0 || l.Shape.Heads <= 0 || l.Shape.Format != bf16 {
+		return dst, fmt.Errorf("layer 5 (operators): %s entry (layer %d): %d products of N %d, K %d over %+v (bf16 only)", l.Role, l.Layer, l.Shape.Heads, l.Shape.N, l.Shape.K, l.Shape.Format)
+	}
+	s := motif.Shape{M: max(o.Padded(c), 1), N: int64(l.Shape.N), K: int64(l.Shape.K), Batch: int64(l.Shape.Heads), In: plan.DtypeBF16, Out: plan.DtypeBF16,
+		Flags: forward.GraphFlag(l, c.Launch) | mmla.FlagMLA}
+	return append(dst, op.Problem{Row: o.Row(l), Desc: dispatch.ProblemDesc{Kind: dispatch.ProblemGEMM, Shape: s}}), nil
+}
+
 func init() {
+	forward.RegisterRole(plan.RoleBatchedLinear, forward.Role{Counts: Batched})
 	forward.RegisterRole(plan.RoleLinear, forward.Role{Counts: Tokens})
 	forward.RegisterRole(plan.RoleRouter, forward.Role{Counts: Tokens})
 	forward.RegisterRole(plan.RoleLMHead, forward.Role{Counts: Rows})

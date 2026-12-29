@@ -138,12 +138,21 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): %d experts over %d ranks are not lowered on %s", l.Layer, e, ep, TritonMoE.Variant)
 	}
 	tl := busiestRankTokens(c, t, k, ep)
+	// Of the experts the router scores, l.Shape.Window compute nothing. The engine sends their share of the picks to expert 0 with
+	// a zero weight, whose rank is then the busiest: its other experts have the mean rank's rows.
+	var sink int64
+	if idle := int64(l.Shape.Window); idle > 0 {
+		if k*idle%(e+idle) != 0 {
+			return dst, fmt.Errorf("layer 5 (operators): experts entry (layer %d): %d of %d scored experts compute nothing, no whole share of %d picks", l.Layer, idle, e+idle, k)
+		}
+		sink, tl = k*idle/(e+idle), 0
+	}
 	gemm := func(nn, kk int64, flags uint32) op.Problem {
 		f := g | blk | flags | mm.EPFlags(ep)
 		if naive {
 			f |= mm.FlagNaive
 		}
-		return problem(row, dispatch.ProblemGroupedGEMM, motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth), Busy: tl,
+		return problem(row, dispatch.ProblemGroupedGEMM, motif.Shape{M: t, N: nn, K: kk, Batch: k, Groups: e, Spread: int64(l.Shape.Spread), SpreadGrowth: int64(l.Shape.SpreadGrowth), Busy: tl, Sink: sink,
 			In: in, Out: plan.DtypeBF16, Flags: f})
 	}
 	// fp8 payload and one fp32 scale per group of edge elements
@@ -151,9 +160,10 @@ func triton(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 		return stream(rQuant, rows*width, rows*width*bf16, rows*width+rows*(width/edge)*4, 5, 0, g)
 	}
 	rows := t * k
-	own := max(max(t, tl)*k/ep, 1) // the rank's own rows
-	dst = append(dst,
-		problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}))
+	own := max(max(t, tl)*(k-sink)/ep+t*sink, 1) // the rank's own rows
+	if sink == 0 {                               // an engine that sends picks elsewhere has chosen them in entries of its own
+		dst = append(dst, problem(rRoute, dispatch.ProblemReduction, motif.Shape{M: t, Batch: k, Groups: e, In: lb, Flags: g | rflag}))
+	}
 	if !unquantized {
 		dst = append(dst, quant(t, h))
 	}

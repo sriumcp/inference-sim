@@ -1245,6 +1245,7 @@ var ForwardRoles = []string{
 	RoleDSAIndexer, RoleDSAAttention, RoleBlockSparseAttention,
 	RoleTokenIndex, RoleTokenAttention, RoleTokenSchedule, RoleReduceScatter,
 	RoleRowGEMM, RoleHostGather, RolePooledIndex, RoleSelectedAttention, RoleSpeculativeGlue,
+	RoleTopK, RoleBatchedLinear,
 }
 
 // The Forward roles.
@@ -1322,6 +1323,10 @@ const (
 	// RoleSelectedAttention is the grouped-query attention over the tokens of those pools.
 	RolePooledIndex       = "pooled_index"
 	RoleSelectedAttention = "selected_attention"
+	// RoleTopK chooses each token's Shape.K best of Shape.N scores in PyTorch: the softmax, the bias, torch.topk and the gather.
+	RoleTopK = "top_k"
+	// RoleBatchedLinear is torch.bmm of a token's Shape.Heads rows with Shape.Heads weights of Shape.N by Shape.K.
+	RoleBatchedLinear = "batched_linear"
 	// RoleGreedySampler is greedy sampling over the sampled rows: the logits cast to fp32 and an
 	// argmax over the full vocabulary (Shape.N), one row per request.
 	RoleGreedySampler = "greedy_sampler"

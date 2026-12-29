@@ -48,6 +48,17 @@
    "origin": "https://flashinfer.ai/whl flashinfer_cubin-0.7.4-py3-none-any.whl (FLASHINFER_VERSION=0.7.4, docker/Dockerfile:28)"
   },
   {
+   "name": "hpc-ops",
+   "version": "ab1a4027",
+   "pin": [
+    "docker/Dockerfile",
+    "^ARG HPC_OPS_COMMIT=ab1a402724635507037426068f6cddc3d30dc0a8"
+   ],
+   "source": "hpc-ops",
+   "commit": "ab1a402724635507037426068f6cddc3d30dc0a8",
+   "origin": "https://github.com/Tencent/hpc-ops ab1a402724635507037426068f6cddc3d30dc0a8 (built into the release image, docker/Dockerfile:258-276)"
+  },
+  {
    "name": "nccl",
    "version": "2.31.2",
    "pin": [
@@ -817,6 +828,34 @@
     [
      "python/sglang/srt/layers/vocab_parallel_embedding.py",
      "from sglang\\.kernels\\.ops\\.embeddings\\.vocab_parallel_embedding import"
+    ]
+   ]
+  },
+  {
+   "primitive": [
+    "gemm"
+   ],
+   "selection": "fp32-weight router GEMM of LongCat-Flash from its least tokens (HPC-Ops, the weight as two bf16 halves)",
+   "library": "hpc-ops",
+   "variant": "gemm_bf16xfp32",
+   "archs": [
+    "sm_90a"
+   ],
+   "basis": "source",
+   "paths": [
+    "src/gemm/sm90/gemm_bf16xfp32.cu",
+    "src/gemm/sm90/entry.cc"
+   ],
+   "toolkit": "nvcc (docker/Dockerfile:258-276)",
+   "estimated": true,
+   "selected_by": [
+    [
+     "python/sglang/kernels/ops/gemm/bf16_fp32.py",
+     "^    return hpc\\.gemm_bf16xfp32\\("
+    ],
+    [
+     "python/sglang/srt/models/longcat_flash.py",
+     "^_LONGCAT_FLASH_ROUTER_HPC_GEMM_MIN_M = "
     ]
    ]
   }

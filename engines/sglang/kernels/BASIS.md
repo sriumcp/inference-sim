@@ -209,3 +209,22 @@ deployment is refused naming Layer 6. Assumptions:
   (`trtllm_mha_backend.py:2010-2034`). Its acceptance is sampled, so each step's kept logits are gathered whole over the
   vocabulary (`markov_sample.py:385-399`).
 - The context commit is inside the decode's graph and eager in a prefill; its host time in the prefill is not counted.
+
+### LongCat-Flash-Lite on compute capability 9
+
+`lower/forward_longcat.go` lowers it at tensor parallelism with the experts split over the same ranks, on `fa3` over a bf16 cache and the
+Triton experts, both of which `auto` resolves to. A layer (`models/longcat_flash.py`) is two of DeepSeek's latent attentions and two dense
+MLPs in a row, with one routed MoE on the first MLP's input, whose output is added after the second; everything runs on one stream.
+FlashInfer's all-reduce fusion is not enabled for the class, so each of the five sums a layer is SGLang's own all-reduce. Every step fits
+the captures, so every prefill runs absorbed.
+
+- **Zero experts.** The router scores 384, of which 128 compute nothing; a pick of one is sent to expert 0 with a zero weight
+  (`kernels/ops/moe/ep_moe_kernels.py` zero_experts_compute_triton) and the Triton kernel multiplies its row all the same. The rank that
+  holds expert 0 is thus the busiest: its even share of the routed picks and all of these. Taking every scored expert as picked alike, they
+  are 4 of a token's 12 (`moe.Routing.Sink`). This share is the model's, and is assumed.
+- **Router.** From 128 tokens (below: cuBLAS in TF32) HPC-Ops's `gemm_bf16xfp32`, whose weight is two bf16 halves (`gate.KernelHalves`):
+  tiles, splits and warp groups are its source's (`src/gemm/sm90/entry.cc` select_config@ab1a4027). A step of its loop is priced by its
+  products and reads; the wait it makes between the two products is not.
+- **Top-k.** `torch.topk` over 384 scores (`gate.KernelRowTopK`, PyTorch v2.14.1 TensorTopK.cu, SortingRadixSelect.cuh): a block a row, two
+  bits a pass. The passes are bounded by the sign, the exponent and log2 384 bits; the operations of a score are counted from the source.
+- **n-gram embedding.** 12 table rows a token beside the word's, both all-reduced, a batched product to the hidden width and a mean.

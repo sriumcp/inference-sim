@@ -206,6 +206,13 @@ func Set(nccl rules.Rule) rules.Set {
 		RowFIAttention:     mlaGuard(plannedMLA, flashInferAttention),
 		RowCublas:          cublasRule(),
 		RowARFusion:        AllReduce(true, nccl),
+		RowHPCOps:          hpcOps,
+		RowAten: byKind("at", map[dispatch.ProblemKind]rules.Rule{
+			dispatch.ProblemElementwise: rules.Fixed(motifs.KernelStream),
+			dispatch.ProblemCopy:        rules.Fixed(motifs.KernelH2D),
+			dispatch.ProblemNone:        rules.Fixed(motifs.KernelHost),
+			dispatch.ProblemReduction:   rules.Fixed(gate.KernelRowTopK), // torch.topk over a gate's scores
+		}),
 		RowJIT: byKind("jit.csrc[jit]", map[dispatch.ProblemKind]rules.Rule{
 			dispatch.ProblemCollective:  AllReduce(false, nccl),
 			dispatch.ProblemGroupedGEMM: marlin,
