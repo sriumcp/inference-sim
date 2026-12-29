@@ -21,8 +21,8 @@ const (
 	plannedPiece = 256
 )
 
-// plannedLimit is the most cached rows of one work (MLAPlan's f of the mean load of a cluster).
-func plannedLimit(load int64) int64 {
+// PlannedLimit is the most cached rows of one work (MLAPlan's f of the mean load of a cluster).
+func PlannedLimit(load int64) int64 {
 	switch {
 	case load <= 8:
 		return 32
@@ -70,7 +70,7 @@ func PlannedMLA(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	}
 	clusters := int64(env.SMs) / pair
 	tiles := rows * cdiv(heads, pair*plannedTile)
-	limit := plannedLimit(cdiv(tiles*keys, clusters))
+	limit := PlannedLimit(cdiv(tiles*keys, clusters))
 	blocks, works, all := plannedLoad(tiles, keys, limit, clusters)
 	w := motif.NewWork()
 	w.Grid = float64(pair * min(all, clusters))

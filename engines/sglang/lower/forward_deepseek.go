@@ -70,8 +70,10 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		return refuse("on an attention backend other than %s", latentAttentionOf[major])
 	case major == 10 && a.MoeRunnerBackend != "flashinfer_trtllm" || major == 9 && a.MoeRunnerBackend != "auto" && a.MoeRunnerBackend != "triton" || a2aBackend(a) != "none":
 		return refuse("with moe_runner_backend %s, a2a %s", a.MoeRunnerBackend, a2aBackend(a))
-	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other != plan.LaunchEager && p.Graphs.Other != "" && (major != 9 && !dsa || p.Graphs.Other != plan.LaunchPiecewise):
+	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other != plan.LaunchEager && p.Graphs.Other != "" && p.Graphs.Other != plan.LaunchPiecewise:
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
+	case p.Graphs.Other == plan.LaunchPiecewise && major == 10 && !dsa && (rel.Name != "" || kvFP8[a.KvCacheDtype]):
+		return refuse("with captured prefills on compute capability 10 other than the pin's over a bf16 cache (kv_cache_dtype %s)", a.KvCacheDtype)
 	}
 	sm, list := "sm_100a", []forwardRow{rowFP4Linear}
 	if major == 9 {
@@ -92,6 +94,9 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		if dsa {
 			f.attentionRow = rowFA3
 		}
+	}
+	if !dsa && major == 10 && p.Graphs.Other == plan.LaunchPiecewise {
+		list = append(list, rowFIAttention)
 	}
 	if dsa && is(a.DsaPrefillBackend, "flashmla_sparse") {
 		list = append(list, rowFlashMLA)
@@ -401,7 +406,7 @@ func (f *deepseekForward) mlp(i int, kind *model.LayerKind) error {
 		if d == "" {
 			d = f.stored
 		}
-		format, ok := map[model.DType]units.QuantFormat{model.DTypeBF16: bf16Format, model.DTypeFP8: fp8Block128, model.DTypeNVFP4: nvfp4Format, model.DTypeMXFP4: mxfp4Format}[d]
+		format, ok := map[model.DType]units.QuantFormat{model.DTypeBF16: bf16Format, model.DTypeFP8: fp8Block128, model.DTypeNVFP4: nvfp4Format, model.DTypeMXFP4: mxfp4Format, model.DTypeINT4: int4G32}[d]
 		if !ok {
 			return &NotLowered{Name: fmt.Sprintf("the DeepSeek family's routed experts over %s weights on the layered core", d), Issue: issueLower}
 		}

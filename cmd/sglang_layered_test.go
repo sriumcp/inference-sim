@@ -28,6 +28,7 @@ var (
 	tritonMoEAlias    = [2]string{"vllm-csrc", "triton.moe[jit]"}
 	deepGEMMAlias     = [2]string{"deep_gemm", "fp8_gemm_nt[jit]"}
 	flashMLAAlias     = [2]string{"flashmla", "flash_mla_with_kvcache"}
+	plannedMLAAlias   = [2]string{"flashinfer", "BatchMLAPagedAttentionWrapper[fa2]"}
 )
 
 const sglLayeredDir = "../testdata/kernel/sglang-layered"
@@ -150,7 +151,7 @@ func TestSGLangLayeredKimiPlanIsComplete(t *testing.T) {
 		if from == [2]string{"vllm-csrc", "triton.attention[jit]"} {
 			continue // the prefill's attention over selected tokens: held on Qwen3.8's plan (TestQwen38PaysForTheTokensItSelectsNotForItsContext)
 		}
-		if from == trtAttentionAlias || from == tritonMoEAlias || from == deepGEMMAlias || from == flashMLAAlias {
+		if from == trtAttentionAlias || from == tritonMoEAlias || from == deepGEMMAlias || from == flashMLAAlias || from == plannedMLAAlias {
 			continue // rows of other models: held on Qwen3.5's B200 plan and TestSGLangLayeredHopperBlockFP8
 		}
 		if _, err := o.RowFor(from[0], from[1]); err != nil {

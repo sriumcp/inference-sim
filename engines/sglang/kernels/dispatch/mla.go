@@ -69,6 +69,18 @@ func mlaAttention(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, err
 	return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang fa3): %s: latent attention heads %d/%d", q.Row, hq, hk)
 }
 
+// plannedMLA is FlashInfer's planned latent attention (layers/attention/flashinfer_mla_backend.py): its FA3 path on compute
+// capability 9, priced as mlaAttention, and its FA2 path on 10, whose schedule the plan fixes (mla.KernelPlannedFA2).
+func plannedMLA(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
+	if q.Row.Arch != "sm_100a" {
+		return mlaAttention(q, env)
+	}
+	if s := &q.Desc.Shape; q.Desc.Kind != dispatch.ProblemAttention || s.Flags&mm.FlagAbsorbed == 0 || s.Flags&motifs.FlagGraph != 0 {
+		return dispatch.KernelChoice{}, fmt.Errorf("layer 4 (sglang flashinfer): %s: only an eager absorbed prefill is lowered on compute capability 10 (kind %d, flags %#x)", q.Row, q.Desc.Kind, s.Flags)
+	}
+	return dispatch.NewKernelChoice(facts.Instance{Kernel: mm.KernelPlannedFA2}), nil
+}
+
 // staticSplits is num_splits_heuristic with the KV inside L2: one split once the CTAs fill 80% of
 // the SMs or the KV spans at most four blocks, else the fewest splits within 85% of the best wave
 // efficiency (as integer fractions).

@@ -53,6 +53,11 @@ type Row struct{ Library, Variant string }
 // TRTRow is FlashInfer's generated attention.
 var TRTRow = Row{"flashinfer", "BatchPrefillWithPagedKVCacheWrapper[fa2]"}
 
+// PlannedFA2 is FlashInfer's planned latent attention where its FA2 path stands, which takes the query's parts apart: what a
+// captured prefill runs beside the generated decode, whose kernels no captured graph feeds a prefill to (SGLang's
+// TRTLLMMLABackend.init_forward_metadata, fallback_to_flashinfer_impl@c4af57ff).
+var PlannedFA2 = Row{"flashinfer", "BatchMLAPagedAttentionWrapper[fa2]"}
+
 const bf16 int64 = 2
 
 // Operations per element of the streaming launches round 3 states: the concats and copies 1, the
@@ -175,10 +180,17 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 		return dst, err
 	}
 	fa := o.Row(l)
+	generated := o.Stands(l, TRTRow.Library, TRTRow.Variant)
+	captured := generated && qv && s.Launch == plan.LaunchPiecewise
+	if captured {
+		if fa, err = o.RowFor(PlannedFA2.Library, PlannedFA2.Variant); err != nil {
+			return dst, err
+		}
+	}
 	// The generated decode's row runs no prefill where the plan names FlashAttention's too: vLLM's prefill backend is its own
 	// choice (vllm/v1/attention/backends/mla/prefill/selector.py, v0.21.0).
 	pre := fa
-	if o.Stands(l, TRTRow.Library, TRTRow.Variant) {
+	if generated {
 		if r, ok := o.RowOK(FA4[0], FA4[1]); ok {
 			pre = r
 		} else if r, ok := o.RowOK(VLLMFA3[0], VLLMFA3[1]); ok {
@@ -211,7 +223,7 @@ func attention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, qv bool, d
 		if l.Shape.Experts&shapeflag.JoinsQuery != 0 {
 			whole := el + tok*g.hl*g.lat
 			dst = append(dst, ew(at, whole, whole*bf16, whole, ccCopy+ccRotate, 0, gf))
-		} else if !qv {
+		} else if !qv || generated && !captured { // the generated decode takes one query
 			dst = append(dst, ew(at, el, el*bf16, el*bf16, ccCopy, 0, gf))
 		}
 		dst = append(dst, attn(fa, motif.Shape{Batch: bd, M: q, K: ctx, Wide: [3]int64{1: longest}, N: g.lat, Groups: g.hl<<16 | 1, In: l.Shape.Dtype, Flags: f,

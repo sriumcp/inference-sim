@@ -65,6 +65,7 @@ func LayeredAliases() map[[2]string][2]string {
 		{"flashinfer", "cutlass_fused_moe"}:                        {rowFICutlass.lib, rowFICutlass.variant},
 		{"flashinfer", "trtllm_gen_bmm"}:                           {rowTRTExperts.lib, rowTRTExperts.variant},
 		{"flashinfer", "BatchPrefillWithPagedKVCacheWrapper[fa2]"}: {rowTRTAttention.lib, rowTRTAttention.variant},
+		{"flashinfer", "BatchMLAPagedAttentionWrapper[fa2]"}:       {rowFIAttention.lib, rowFIAttention.variant}, // layers/attention/flashinfer_mla_backend.py forward_extend
 		{"deep_gemm", "fp8_gemm_nt[jit]"}:                          {rowDeepGEMM.lib, rowDeepGEMM.variant},
 		{"vllm-csrc", "_C.per_token_group_fp8_quant"}:              jit,
 		{"vllm-csrc", "_C_stable_libtorch[other]"}:                 jit, // sgl_kernel fast_topk (nsa_backend.py topk_transform)
@@ -172,7 +173,8 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph,
 	if qwen35Archs[arch] || qwen4ExpArchs[arch] {
 		return lowerQwen35Forward(p, a, g, chip, rel)
 	}
-	if deepseekArchs[arch] {
+	major, _ := chip.CapabilityMajor()
+	if deepseekArchs[arch] || kimiArchs[arch] && major == 10 {
 		return lowerDeepseek(p, a, g, chip, rel)
 	}
 	if glm5NextArchs[arch] {
@@ -193,7 +195,6 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph,
 	if !kimiArchs[arch] {
 		return &NotLowered{Name: "the layered forward of " + arch, Issue: issueLower}
 	}
-	major, _ := chip.CapabilityMajor()
 	if major != 9 {
 		return &NotLowered{Name: fmt.Sprintf("the layered forward on compute capability %d", major), Issue: issueLower}
 	}

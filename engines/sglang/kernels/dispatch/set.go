@@ -203,7 +203,7 @@ func Set(nccl rules.Rule) rules.Set {
 		RowFICutlass:       ficutlass,
 		RowTritonMoE:       tritonMoE,
 		RowTritonAttention: tagged(tritonAttention), // the attention over selected tokens names its kernel
-		RowFIAttention:     mlaGuard(mlaAttention, flashInferAttention),
+		RowFIAttention:     mlaGuard(plannedMLA, flashInferAttention),
 		RowCublas:          cublasRule(),
 		RowARFusion:        AllReduce(true, nccl),
 		RowJIT: byKind("jit.csrc[jit]", map[dispatch.ProblemKind]rules.Rule{

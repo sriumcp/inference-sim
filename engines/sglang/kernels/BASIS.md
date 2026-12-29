@@ -57,7 +57,7 @@ Notes:
 ## Layered lowering (EXPERIMENTAL, DESIGN_R4 Layer 4-6)
 
 `kernels/dispatch` holds SGLang's Layer 4 rules, and `lower/forward.go` and `lower/host.go` hold
-Layer 6. Only Kimi-K2.5 on sm_9x is lowered (fa3, page size 1, bf16 KV, no PP/CP), at tensor
+Layer 6. This section is Kimi-K2.5 on sm_9x (fa3, page size 1, bf16 KV, no PP/CP), at tensor
 parallelism alone or with attention data parallelism over every rank (attention TP 1, the MLP
 tensor-parallel over the gathered rows, no all-to-all, no DP lm_head).
 Every other deployment is refused naming Layer 6. Approximations, each priced on the nearest
@@ -98,6 +98,21 @@ motif:
   `HostActions` carries one set: the decode set, with result processing folded into the chain
   (one scheduler thread runs both). This leaves a prefill step's chain short by about
   {70 ops, -95 views, 419 frames} per step and {15, 12, 202} per request.
+
+### Kimi-K2.5 on compute capability 10
+
+`lower/forward_deepseek.go` lowers it with the DeepSeek-V3 family: `trtllm_mla` over a bf16 cache, `flashinfer_trtllm` experts over
+int4 weights (`compressed_tensors_w4a4_mxint4_moe.py`: one call that routes, runs both products and reduces), bf16 linears, at
+tensor parallelism alone or with attention data parallelism over every rank. The class is not `DeepseekV3ForCausalLM`, so its
+prefills stay in breakable graphs (`cuda_graph_hook.py:285-317`), where the backend hands them to FlashInfer's planned wrapper
+(`trtllm_mla_backend.py` init_forward_metadata, `fallback_to_flashinfer_impl`). SGLang passes that wrapper its flat metadata, whose
+layouts are "split": every backend but FA2 refuses them (`flashinfer/mla/_batch_mla/_wrapper.py`, `_backends/*` requires_packed_*
+@v0.7.4), so a captured prefill runs `include/flashinfer/attention/mla.cuh` (`mla.KernelPlannedFA2`). A step past the captured
+8,192 tokens runs eager and multi-head, as DeepSeek-R1's. Assumptions:
+
+- The host's schedule is walked as written; a step's requests are taken at their mean lengths.
+- `mma.sync` runs at the family's fitted rate for it (eps_mma2). Its shared-memory reads are counted beside it.
+- Not priced: the plan's copies of the step's lengths to the host, and its int32 page list.
 
 ### gpt-oss and MiniMax-M2 (grouped-query attention over routed experts, tp 8)
 
