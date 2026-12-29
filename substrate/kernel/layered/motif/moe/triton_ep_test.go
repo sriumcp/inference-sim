@@ -13,7 +13,7 @@ import (
 // GIVEN SGLang's Triton experts split over the ranks of a tensor-parallel group (Qwen3.5: 512 experts, top-k 10)
 // WHEN the width grows from one rank to eight
 // THEN the grid still covers every token-expert row plus the rank's own experts' padding, and at large token counts, where
-// every expert is touched, the rank's work and output shrink by the width.
+// every expert is touched, what the rank reads shrinks by the width while it still writes every row, zeros for the other ranks'.
 func TestFusedMoEUnderExpertParallelismWorksOnItsOwnRows(t *testing.T) {
 	inst := facts.Instance{Kernel: moe.KernelFusedMoE, Tile: [3]uint16{64, 64, 128}, Warps: 4, Stages: 3}
 	at := func(m, ep int64) motif.Work {
@@ -31,8 +31,9 @@ func TestFusedMoEUnderExpertParallelismWorksOnItsOwnRows(t *testing.T) {
 				t.Errorf("M %d ep %d: grid %.0f, want %.0f", m, ep, w.Grid, want)
 			}
 			one := at(m, 1)
-			if r := one.HBM / w.HBM / float64(ep); m == 32768 && (r < 0.7 || r > 1.05) {
-				t.Errorf("M %d ep %d: HBM %.3g against one rank's %.3g", m, ep, w.HBM, one.HBM)
+			written := float64(10 * m * 2048 * 2)
+			if r := (one.HBM - written) / (w.HBM - written) / float64(ep); m == 32768 && (r < 0.7 || r > 1.05) {
+				t.Errorf("M %d ep %d: reads %.3g against one rank's %.3g", m, ep, w.HBM-written, one.HBM-written)
 			}
 			if w.HBM > one.HBM || math.IsNaN(w.HBM) || w.HBM <= 0 {
 				t.Errorf("M %d ep %d: HBM %.3g, one rank %.3g", m, ep, w.HBM, one.HBM)

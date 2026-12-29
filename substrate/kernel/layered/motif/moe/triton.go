@@ -147,9 +147,9 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 	if s.Groups <= 0 || s.Batch <= 0 || s.N <= 0 || s.K <= 0 || !scaled && (bytes != bf16 || g != 0) {
 		return dst, fmt.Errorf("fused_moe: shape %+v (block-FP8 or bf16 weights only)", s)
 	}
-	// Under expert parallelism (EPFlags) the rank holds Groups / width experts, every token is routed, and the rows of
-	// other ranks' experts are in no block: the grid still covers all of them (the padded size is allocated from the
-	// token-expert rows), the work and the memory traffic are the rank's own rows.
+	// Under expert parallelism (EPFlags) the rank holds Groups / width experts and every token is routed. The rows of other
+	// ranks' experts come first in the sorted rows, as expert -1's (moe_align_kernel.cu:98 topk_ids[i] + 1), and a block of
+	// them writes zeros and returns (filter_expert, write_zeros_to_output, fused_moe_triton_kernels.py:444-460@v0.5.14).
 	ep := EPOf(s.Flags)
 	r := Routing{T: max(s.M, 1), E: s.Groups, K: s.Batch, Spread: s.Spread, Growth: s.SpreadGrowth, Fresh: s.Fresh, L: s.Groups / ep, Busy: s.Busy, Balanced: BalancedRouting}
 	numel := r.Pairs()
@@ -217,6 +217,7 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 	}
 	rowsMMA := tiles * float64(bm)
 	chain := int64(chainWGMMA)
+	em0 := units
 	w := motif.NewWork()
 	if v2 {
 		chain = chainMMASync
@@ -244,8 +245,21 @@ func FusedMoE(inst facts.Instance, s motif.Shape, _ motif.Load, f facts.KernelFa
 		lines := max(1, float64(lineBytes)/float64(bk*bytes))
 		reads := float64(own)*float64(nTiles*s.K*bytes) + tiles*float64(nTiles)*float64(bn*s.K*wNum)/float64(wDen)
 		w.L2 = max(reads*lines+out, hbm)
-		w.UClocks = (float64(nk)*pass.Step[d] + pass.Ends[d]) * work / units
-		w.MemSerial, w.HitsQueue, w.OwnStart = 1/float64(nk), true, true
+		// The program waits for what it loads, not for what it stores.
+		w.MemSerial = (w.L2 - out) / w.L2 / float64(nk)
+		zeroed := 0.0
+		if ep > 1 && !naive {
+			// A block of zeros has the row ids to read and its output to write: the ends of a whole one.
+			others := max(numel-own, 0)
+			zeroed = float64(motifs.Cdiv(others, bm) * nTiles)
+			zeros := float64(others * s.N * ewOutBytes)
+			w.HBM, w.L2 = w.HBM+zeros, w.L2+zeros
+			units = max(units, work+zeroed)
+			w.Grid, w.Units = units, units
+			w.TCFP8, w.TCBF16, w.CC = w.TCFP8*em0/units, w.TCBF16*em0/units, w.CC*em0/units
+		}
+		w.UClocks = ((float64(nk)*pass.Step[d]+pass.Ends[d])*work + pass.Ends[d]*zeroed) / units
+		w.HitsQueue, w.OwnStart = true, true
 		return append(dst, w), nil
 	}
 	w.Dep = 2
