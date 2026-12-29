@@ -324,6 +324,14 @@ const (
 	FusedVerify = 128
 )
 
+// Bits of a kda_core entry's Shape.M. KDAPacked: FlashInfer's packed decode runs a step of verifies alone, output norm
+// included, and the core norms its rows itself in any other step (compute capability 10). KDAPlanar: a long enough prefill
+// runs the planar convolution.
+const (
+	KDAPacked = 1
+	KDAPlanar = 2
+)
+
 // Commit entries of a hybrid model's verify.
 
 // CommitIndexed is a commit entry's Shape.Window when the engine copies with PyTorch's advanced indexing (a gather, then a
@@ -339,16 +347,28 @@ const CommitFoldsRecord = 2
 
 // A token_index entry's Shape.K is bits. TokenPairedRows: the paged-logits kernel multiplies a verify's rows two a block.
 // TokenSkipsWhole: a step of prompts alone, all within the top-k and with no graph, scores nothing, since the attention
-// reads every row of them. TokenFirstPass: a drafter's passes after its first read the rows the first one chose.
+// reads every row of them. TokenFirstPass: a drafter's passes after its first read the rows the first one chose. TokenWide:
+// the cooperative top-k has clusters of sixteen programs for a few rows (compute capability 10). An entry that pools its keys
+// (Shape.KVHeads tokens a key) also keeps the keys, and a prompt within the top-k chooses every row without a score.
 const (
 	TokenPairedRows = 1
 	TokenSkipsWhole = 2
 	TokenFirstPass  = 4
+	TokenWide       = 8
 )
 
 // TokenRemapped, in a token_attention entry's Shape.Experts above the ranks (TokenRanks) that split a long prompt's tokens,
-// says that a layer before it has turned the chosen rows into cache rows where the step only decodes.
+// says that a layer before it has turned the chosen rows into cache rows where the step only decodes. TokenPlanned: the kernel
+// is FlashInfer's for compute capability 9, whose works the host plans.
 const (
 	TokenRanks    = 1<<8 - 1
 	TokenRemapped = 1 << 8
+	TokenPlanned  = 1 << 9
+)
+
+// A token_schedule entry's Shape.K: the attention whose plan the step makes. SchedulesFlashMLA: a launch for each of its
+// calls. SchedulesFlashInfer: the host's plan, its copy, and the launch that cuts its works to the rows there are.
+const (
+	SchedulesFlashMLA   = 1
+	SchedulesFlashInfer = 2
 )

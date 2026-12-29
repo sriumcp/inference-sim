@@ -209,6 +209,9 @@ func newQwen4Exp(p *plan.PoolPlan, g *model.Graph, arch string, sms, tp, ep int,
 	if p.Cache.ElementBytes != bf16Bytes {
 		return nil, fmt.Errorf("layer 6 (engine lowering): Qwen3.8's sparse attention is lowered over a bf16 cache, not one of %g bytes an element", p.Cache.ElementBytes)
 	}
+	if p.Cache.StateElementBytes != fp32Bytes {
+		return nil, fmt.Errorf("layer 6 (engine lowering): Qwen3.8's delta nets are lowered over fp32 recurrent states, not mamba_cache_dtype %q", eng.MambaCacheDType)
+	}
 	if !p.Engram.Host {
 		return nil, fmt.Errorf("layer 6 (engine lowering): Qwen3.8's n-gram table is lowered in pinned host memory only")
 	}

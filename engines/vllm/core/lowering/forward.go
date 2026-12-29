@@ -140,6 +140,7 @@ func admissionWork(build engineconfig.Runs) plan.AdmissionCounts {
 func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp, ep int, arch string, sms int, sp *SamplerPath, draft *model.Graph) error {
 	var layer layerFunc
 	var qwen4 *qwen4Exp
+	var glm5 *glm5Next
 	pieces := 0 // the piecewise graph's pieces; 0: one per layer plus one (attention split ops)
 	switch g.Global.Architecture {
 	case "GptOssForCausalLM":
@@ -182,6 +183,12 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		}
 		layer = qwen4.layer
 		pieces = len(g.Stack.Expand()) + 1 + ngramBreaks
+	case glm5NextArchitecture:
+		var err error
+		if glm5, err = newGLM5Next(p, g, arch, tp, ep, &eng); err != nil {
+			return err
+		}
+		layer, pieces = glm5.layer, glm5.pieces(g)
 	default:
 		return nil
 	}
@@ -298,6 +305,9 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		}
 		if qwen4 != nil {
 			context, drafter = func() error { return qwen4ExpDraftContext(f, p, g) }, func() error { return qwen4.drafter(g) }
+		}
+		if glm5 != nil {
+			context, drafter = func() error { return glm5.draftContext(f, g) }, func() error { return glm5.drafter(g) }
 		}
 		if g.Global.Architecture == "GlmMoeDsaForCausalLM" && draft == nil {
 			context, drafter = func() error { return glmDraftContext(f, p, g) }, func() error { return glmDrafter(f, g) }

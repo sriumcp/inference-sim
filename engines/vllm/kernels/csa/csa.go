@@ -29,9 +29,9 @@ var rows = map[[2]string]bool{
 	{"vllm-csrc", "triton.elementwise[jit]"}: true, {"pytorch", "aten"}: true,
 }
 
-// loops are the rows where the family's tile loops and FlashInfer's sampled top-k run beside other kernels, whose problems may
-// set the tag's bits: only those two tags, and a streaming problem's, are read there. A window that spells one is 53248 to 53759 tokens long, which no
-// lowered model's is.
+// loops are the rows where the family's tile loops and FlashInfer's sampled top-k and planned latent attention run beside
+// other kernels, whose problems may set the tag's bits: only those three tags, and a streaming problem's, are read there. A
+// window that spells one is 53248 to 54015 tokens long, which no lowered model's is.
 var loops = map[[2]string]bool{
 	{"vllm-csrc", "cute_dsl.linear[jit]"}: true, {"vllm-csrc", "triton.gemm[jit]"}: true, {"vllm-csrc", "triton.attention[jit]"}: true,
 	{"flashinfer", "BatchPrefillWithPagedKVCacheWrapper[fa2]"}: true,
@@ -62,7 +62,7 @@ type tagged struct {
 }
 
 func (c tagged) Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
-	if k, ok := mcsa.KernelOf(q.Desc.Shape.Flags); ok && (!c.narrow || k == mcsa.KernelTileLoop || k == mcsa.KernelTopKSampled || q.Desc.Kind == dispatch.ProblemElementwise) {
+	if k, ok := mcsa.KernelOf(q.Desc.Shape.Flags); ok && (!c.narrow || k == mcsa.KernelTileLoop || k == mcsa.KernelTopKSampled || k == mcsa.KernelPlannedMLA || q.Desc.Kind == dispatch.ProblemElementwise) {
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: k}), nil
 	}
 	return c.next.Choose(q, env)

@@ -26,7 +26,7 @@
 //   - the fused MTP verify (CUDA fused_gdn_decode_post_conv_mtp, V csrc/gdn/fused_gdn_decode_kernel.cu)
 //     for speculative rows.
 //
-// Package gdn is the GDN motif family (KernelIDs 140-149). Counts only, no θ, no time. Its problems
+// Package gdn is the GDN motif family (KernelIDs 140-149, and 191-194 in kda.go). Counts only, no θ, no time. Its problems
 // name their kernel in Shape.Flags bits 8-15 (Tag), which the engine's Layer 4 reads on the family's
 // rows only.
 package gdn
@@ -69,10 +69,11 @@ func KernelOf(flags uint32) (facts.KernelID, bool) {
 		return 0, false
 	}
 	t := (flags >> TagShift) & 0xff
-	if t == 0 || t > uint32(KernelCuteDecode-KernelConvUpdate+1) {
+	k := KernelConvUpdate + facts.KernelID(t) - 1
+	if t == 0 || k > KernelCuteDecode && (k < KernelKDAPrefill || k > KernelKDAConv) {
 		return 0, false
 	}
-	return KernelConvUpdate + facts.KernelID(t) - 1, true
+	return k, true
 }
 
 // Launch geometry, as the kernels' sources and round 3 state it (counts and integers).

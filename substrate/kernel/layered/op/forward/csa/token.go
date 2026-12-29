@@ -27,6 +27,18 @@ const (
 	// clusterFour the most it gives four blocks each (csrc/attention/dsa/topk/cooperative_topk.cu:94-102: 8 blocks up to 8
 	// rows, 4 up to 33, else 2; clusters of 16 need compute capability 10).
 	clusterRows, clusterFour = 64, 33
+	// clusterWide is the most rows it gives sixteen blocks each on compute capability 10.
+	clusterWide = 4
+)
+
+// A pooled index (GLM-5.3-Flash: vllm/models/glm5next/nvidia/sparse_indexer.py and kpool.py) keeps a key for every pool of a
+// prompt's tokens and the keys and gates of its last, unfinished pool.
+const (
+	poolOps, poolSFU = 12, 1 // an element of a pool: its gate's exponential, the weighted sum, the seven sums of a Hadamard product
+	plannedWorks     = 16384 // MLAPlan's max_total_num_works, the length of every one of its lists
+	plannedReads     = 8     // what _clamp_work_kv_end loads for a work
+	listedPast       = 128   // the places of a row's list past the top-k (its unfinished pool, padded)
+	poolIDBytes      = 8     // an int64 pool
 )
 
 // TokenStep is what the token-wise roles read of a step: the rows of its decodes and verifies, Requests of them, and of its
@@ -73,7 +85,9 @@ func (t *TokenStep) Whole(k int64) bool { return t.Prompt.Tokens > 0 && t.Prompt
 func Share(n, ranks int64) int64 { return (n + ranks - 1) / ranks }
 
 // tokenIndex (plan.RoleTokenIndex). Shape: Heads and HeadDim the indexer's, M the top-k, N the ranks that split a long
-// prompt's tokens (at most 1: none), K shapeflag's Token bits; row DeepGEMM's.
+// prompt's tokens (at most 1: none), K shapeflag's Token bits, KVHeads the tokens a key pools (at most 1: one key a token);
+// row DeepGEMM's. A pooled index scores the pools and turns the chosen ones into their tokens; that its rows also take the
+// tokens of the unfinished pool, at most three beside the top-k, is not counted.
 func tokenIndex(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	nh, hd, k, ranks := int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.M), int64(l.Shape.N)
 	if nh <= 0 || hd <= 0 || k <= 0 {
@@ -95,29 +109,69 @@ func tokenIndex(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 		return dst, err
 	}
 	dg, g := o.Row(l), attnGraph(l, s.Launch)
-	if p := &t.Prompt; p.Tokens > 0 {
+	pool := max(int64(l.Shape.KVHeads), 1)
+	pooled := pool > 1
+	tr := st
+	if pooled {
+		if tr, err = row(o, Triton); err != nil {
+			return dst, err
+		}
+		dst = append(dst, ew(at, (t.Decode.Tokens+t.Prompt.Tokens)*(k+listedPast), 0, (t.Decode.Tokens+t.Prompt.Tokens)*(k+listedPast)*indexBytes, 0, 0, g))
+	}
+	chosen := k / pool
+	// keep is the launch that turns n tokens, with those of reqs unfinished pools, into keys, and leaves the last pools' tokens
+	keep := func(n, reqs int64) {
+		read, tails := n*hd*2*bf16, reqs*(pool-1)*hd*2*bf16
+		dst = append(dst, ew(tr, n*hd, read+tails, n/pool*(hd+fp32)+tails, poolOps, poolSFU, g))
+	}
+	// expand is expand_pools_and_append_tail, into the rows' lists or a buffer copied to them
+	expand := func(n int64, buffered bool) {
+		dst = append(dst, ew(tr, n*k, n*chosen*poolIDBytes, n*k*indexBytes, 1, 0, g))
+		if buffered {
+			dst = append(dst, ew(at, n*k, n*k*indexBytes, n*k*indexBytes, 0, 0, g))
+		}
+	}
+	if p := &t.Prompt; pooled && p.Tokens > 0 {
+		for range 2 { // the keys and the gates of the whole pools, gathered
+			dst = append(dst, ew(at, p.Tokens*hd, p.Tokens*hd*bf16, p.Tokens*hd*bf16, 0, 0, g))
+		}
+		keep(p.Tokens, t.Prompts)
+	}
+	if p := &t.Prompt; pooled && t.Whole(k) {
+		dst = append(dst, ew(at, p.Tokens*k, 0, p.Tokens*k*indexBytes, 1, 0, g)) // each token's own past
+	} else if p.Tokens > 0 {
 		rows := p.Tokens
 		if t.Splits(ranks, k) { // the queries and head weights of the rank's own tokens (shardq_gather_indices)
 			rows = Share(p.Tokens, ranks)
 			dst = append(dst, ew(at, rows*nh*hd, rows*nh*hd, rows*nh*hd, 0, 0, g), ew(at, rows*nh, rows*nh*fp32, rows*nh*fp32, 0, 0, g))
 		}
-		keys := p.Rows * (hd + fp32)
+		held := max(p.Rows/pool, 1)
+		keys := held * (hd + fp32)
 		dst = append(dst, ew(st, keys, keys, keys, 1, 0, g)) // the prompts' cached keys, gathered from their pages
-		width := meanOf(p.Pairs, p.Tokens)
-		windows := max((rows*p.Longest*fp32+logitsBytes-1)/logitsBytes, 1)
+		width := meanOf(p.Pairs, p.Tokens*pool)
+		windows := max((rows*(p.Longest/pool)*fp32+logitsBytes-1)/logitsBytes, 1)
 		for i := range windows {
 			n := rows*(i+1)/windows - rows*i/windows
 			if n == 0 {
 				continue
 			}
 			dst = append(dst,
-				tagged(dg, dispatch.ProblemAttention, mcsa.KernelMQARagged, motif.Shape{M: n, N: nh, K: hd, Batch: width, Groups: mcsa.Bits(float64(p.Rows)), Flags: g}),
+				tagged(dg, dispatch.ProblemAttention, mcsa.KernelMQARagged, motif.Shape{M: n, N: nh, K: hd, Batch: width, Groups: mcsa.Bits(float64(held)), Flags: g}),
 				ew(at, n, 0, n*fp32, 0, 0, g), // the rows' starts, all 0
-				tagged(st, dispatch.ProblemReduction, mcsa.KernelTopKPerRow, motif.Shape{M: n, N: k, Batch: width, Flags: g}))
+				tagged(st, dispatch.ProblemReduction, mcsa.KernelTopKPerRow, motif.Shape{M: n, N: chosen, Batch: width, Flags: g}))
+			if pooled {
+				expand(n, true)
+			}
 		}
 	}
 	if d := &t.Decode; d.Tokens > 0 {
-		length := max(mean(d.Pairs, d.Tokens), 1)
+		if pooled {
+			keep(d.Tokens, t.Requests)
+			if max(d.Longest, t.Prompt.Longest) <= k {
+				return append(dst, ew(at, d.Tokens*k, 0, d.Tokens*k*indexBytes, 1, 0, g)), nil
+			}
+		}
+		length := max(mean(d.Pairs, d.Tokens*pool), 1)
 		paged := motif.Shape{M: d.Tokens, N: nh, K: hd, Batch: length, Flags: g}
 		if t.Requests < d.Tokens {
 			paged.Groups = t.Requests
@@ -127,16 +181,22 @@ func tokenIndex(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 		}
 		dst = append(dst, tagged(dg, dispatch.ProblemAttention, mcsa.KernelMQAPaged, paged))
 		if d.Tokens > clusterRows {
-			return append(dst, tagged(st, dispatch.ProblemReduction, mcsa.KernelTopKPerRow, motif.Shape{M: d.Tokens, N: k, Batch: mcsa.Bits(float64(length)), Flags: g})), nil
+			dst = append(dst, tagged(st, dispatch.ProblemReduction, mcsa.KernelTopKPerRow, motif.Shape{M: d.Tokens, N: chosen, Batch: mcsa.Bits(float64(length)), Flags: g}))
+		} else {
+			blocks := int64(2)
+			switch {
+			case d.Tokens <= clusterWide && l.Shape.K&shapeflag.TokenWide != 0:
+				blocks = 2 * coopWide
+			case d.Tokens <= coopWide:
+				blocks = coopWide
+			case d.Tokens <= clusterFour:
+				blocks = 4
+			}
+			dst = append(dst, tagged(st, dispatch.ProblemReduction, mcsa.KernelTopKCoop, motif.Shape{M: d.Tokens, N: chosen, K: length, Batch: blocks, Flags: g}))
 		}
-		blocks := int64(2)
-		switch {
-		case d.Tokens <= coopWide:
-			blocks = coopWide
-		case d.Tokens <= clusterFour:
-			blocks = 4
+		if pooled {
+			expand(d.Tokens, false)
 		}
-		dst = append(dst, tagged(st, dispatch.ProblemReduction, mcsa.KernelTopKCoop, motif.Shape{M: d.Tokens, N: k, K: length, Batch: blocks, Flags: g}))
 	}
 	return dst, nil
 }
@@ -149,7 +209,8 @@ func tokenIndexKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.Co
 // tokenSchedule (plan.RoleTokenSchedule), once a pass, before the layers: each token's request, DeepGEMM's schedule of the
 // paged rows, the prompts' row bounds, and FlashMLA's plan of each attention call where that runs (one of the whole step,
 // or, where the ranks split the prompts, one of the decode rows and one of the rank's own). Shape: M the top-k, N the ranks,
-// K 1 where the attention is FlashMLA's; row Triton's.
+// K shapeflag's Schedules bits; row Triton's. FlashInfer's plan is the host's: its copies to the GPU and the launch that cuts
+// each work to the rows its token has (flashinfer_mla_sparse_sm90.py _plan, _clamp_kv_end).
 func tokenSchedule(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	k, ranks := int64(l.Shape.M), int64(l.Shape.N)
 	if k <= 0 {
@@ -171,12 +232,22 @@ func tokenSchedule(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []
 	if l.Shape.K == 0 {
 		return dst, nil
 	}
-	fm, err := row(o, FlashMLA)
+	planned := l.Shape.K == shapeflag.SchedulesFlashInfer
+	r := FlashMLA
+	if planned {
+		r = Aten
+	}
+	fm, err := row(o, r)
 	if err != nil {
 		return dst, err
 	}
 	plans := func(rows int64) {
-		if rows > 0 {
+		switch {
+		case rows <= 0:
+		case planned:
+			dst = append(dst, ew(fm, plannedWorks, plannedWorks*indexBytes, plannedWorks*indexBytes, 0, 0, 0),
+				ew(o.Row(l), plannedWorks, plannedWorks*plannedReads*indexBytes, plannedWorks*indexBytes, 1, 0, 0))
+		default:
 			dst = append(dst, tagged(fm, dispatch.ProblemScan, mcsa.KernelFMLAPlanner, motif.Shape{M: rows, Flags: attnGraph(&plan.LoweredLayer{}, s.Launch)}))
 		}
 	}

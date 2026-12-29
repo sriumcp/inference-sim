@@ -6,6 +6,7 @@ package coll
 import (
 	"fmt"
 
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
@@ -53,7 +54,7 @@ func Lamport(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts,
 // TokenPush (KernelTokenPush): the exchange of ShardQ (vllm/v1/attention/ops/shardq.py:392-545@3b3ffc97 shard_q, unshard_out).
 // The ranks meet, so that none still reads the buffers; a Triton launch copies each row's part for each rank into that
 // rank's buffer, one block for every 1024 elements of it; and they meet again. Shape: M the rows a rank sends each other one,
-// N the elements of a row's part, Coll the group and Bytes all it sends, its own part included.
+// N the elements of a row's part, In their type (fp8, else bf16), Coll the group and Bytes all it sends, its own part included.
 func TokenPush(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	n, S, err := group(&s)
 	if err != nil {
@@ -66,9 +67,13 @@ func TokenPush(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	meet := motif.NewWork()
 	meet.Barriers, meet.OwnStart, meet.CommSMs, meet.Graph = 1, true, 1, g
 	w := motif.NewWork()
+	elem := int64(elemBytes)
+	if s.In == plan.DtypeFP8 {
+		elem = 1
+	}
 	blocks := s.M * n * motifs.Cdiv(s.N*elemBytes, pushBytes)
 	w.Grid, w.Units, w.Occ = float64(blocks), float64(blocks), pushOcc
-	w.CC = float64(S) / float64(blocks*elemBytes)
+	w.CC = float64(S) / float64(blocks*elem)
 	w.HBM, w.LinkBytes = float64(2*S), ratio(n-1, S, n) // its rows read, and as many written by the others
 	w.Remote[0] = motif.RemoteTrips{Count: 1}
 	w.OwnStart = true

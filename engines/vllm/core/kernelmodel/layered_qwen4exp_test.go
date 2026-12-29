@@ -127,6 +127,7 @@ func TestQwen38RefusesWhatItDoesNotLower(t *testing.T) {
 		{"b300", qwen38B200, "", "compute capabilities 9.0 and 10.0"},
 		{"h200", qwen38H200, ", kv_cache_dtype: fp8", "bf16 cache"},
 		{"h200", qwen38H200, ", engram_config: {cpu_offload: false}", "pinned host memory"},
+		{"h200", qwen38H200, ", mamba_cache_dtype: float16", "mamba_cache_dtype"},
 		{"h200", qwen38H200, ", moe_backend: triton", "moe_backend"},
 	} {
 		if err := openErr(t, qwen38(c.chip, c.parallel, c.engine)); err == nil || !strings.Contains(err.Error(), c.want) {

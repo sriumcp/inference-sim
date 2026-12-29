@@ -4,7 +4,8 @@
 // ops/fused_recurrent.py and ops/fused_sigmoid_gating.py, the gated norm and gate prep); the CUDA
 // prefill conv and fused MTP decode (vllm-csrc _C_stable_libtorch[other]: csrc/mamba/gdn_prefill_conv.cu,
 // csrc/gdn/fused_gdn_decode_kernel.cu); FlashInfer's CuTe DSL chunked delta rule (flashinfer
-// gdn_prefill.chunk_gated_delta_rule[cute-dsl], qwen_gdn_linear_attn.py:529-567,643).
+// gdn_prefill.chunk_gated_delta_rule[cute-dsl], qwen_gdn_linear_attn.py:529-567,643), and Kimi delta attention's
+// (motif/gdn kda.go), whose packed decode has no row of its own and takes that one of the same library.
 
 // Package gdn is Layer 4 for those kernels. Each launches with a geometry its launcher fixes from the
 // shape, so a problem names its kernel (motif/gdn Tag) and the rule returns it; any other problem goes
@@ -28,6 +29,7 @@ var rows = map[[2]string]bool{
 	{"vllm-csrc", "_C_stable_libtorch[other]"}:                     true,
 	{"vllm-csrc", "triton.elementwise[jit]"}:                       true,
 	{"flashinfer", "gdn_prefill.chunk_gated_delta_rule[cute-dsl]"}: true,
+	{"flashkda", "flash_kda_fwd"}:                                  true,
 }
 
 // Choose is the tagged kernel on one of the family's rows; else Next's choice. The tag (bits 8-15)

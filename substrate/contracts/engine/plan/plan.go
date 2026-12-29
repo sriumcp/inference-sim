@@ -472,8 +472,8 @@ func (l *LoweredLayer) EagerHostTerms() []HostTerm {
 // LaterPasses the others (neither: every pass).
 type StepWhen struct {
 	Prompt, NoPrompt       bool
+	FirstPass, LaterPasses bool // beside the other two, where they take no room: a plan holds thousands of entries
 	MinTokens, MaxTokens   int
-	FirstPass, LaterPasses bool
 }
 
 // Valid reports whether some step runs the entry.
@@ -1236,7 +1236,7 @@ var ForwardRoles = []string{
 	RoleSparseIndexer, RoleCandidateBlocks, RoleSparseMLA, RoleGroupedOProj, RoleSparseMetadata,
 	RoleMLAAttention, RoleMLANorms, RoleGatedMLP, RoleMLAKVWrite,
 	RoleEagerHost, RoleMLAAttentionQV, RoleGreedySampler, RoleMoEDispatch, RoleMoECombine,
-	RoleGDNCore, RoleGDNStream,
+	RoleGDNCore, RoleGDNStream, RoleKDACore,
 	RoleDPGather, RoleDPScatter, RoleAllGather, RoleHostGather,
 	RoleMamba2Core, RoleMamba2Norm, RoleMamba2Commit,
 	RoleDSAIndexer, RoleDSAAttention, RoleBlockSparseAttention,
@@ -1324,6 +1324,9 @@ const (
 	// The gated-delta-net family (Qwen3.5's linear-attention layers).
 	RoleGDNCore   = "gdn_core"   // the gated-delta-net core: conv, recurrent update or chunked delta rule, state copies
 	RoleGDNStream = "gdn_stream" // a per-token streaming kernel whose SFU work is stated in tenths per element (KVHeads)
+	// RoleKDACore is Kimi delta attention between its input projections and its output gate: the convolution, the walk of the
+	// states or the chunked prefill, and the copies around them.
+	RoleKDACore = "kda_core"
 	// RoleDPGather and RoleDPScatter bracket the entries of a layer that run over the attention
 	// data-parallel group's gathered tokens (Batch.GroupTokens): the gather of every rank's hidden
 	// rows into the tensor-parallel group's buffer before them and the combine back to this rank's
