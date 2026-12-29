@@ -90,8 +90,8 @@ type Shape struct {
 	// Context the sum of their contexts after the verify, Longest the longest. An operator prices
 	// them exactly as it prices the same requests listed in Prefill (Scheduled Width, Computed the
 	// context less Width): its sums over Prefill are order-free whole numbers, so the two agree bit
-	// for bit. Only Count, Width, Context and Longest are meaningful; Bounded, Rows and Draft are not
-	// read by any operator (a listed verify reads no bound). Zero Count: none.
+	// for bit. Only Count, Width, Context, Longest and Rows are meaningful; Bounded and Draft are not
+	// read by any operator. Zero Count: none.
 	Verifies kernel.DecodeTotals
 }
 

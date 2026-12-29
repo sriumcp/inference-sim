@@ -7,6 +7,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
+	"github.com/inference-sim/inference-sim/substrate/contracts/kernel"
 )
 
 const (
@@ -112,7 +113,7 @@ func TestDSV4V021RunsTheIndexerBesideTheCompressor(t *testing.T) {
 	var steps [][]ReqShape
 	sizes := []int{1, 8, 32, 128}
 	for _, b := range sizes {
-		steps = append(steps, listedVerifies(b, 1, 1500))
+		steps = append(steps, listedVerifies(b, 1, 1535)) // the compressor works: a window ends at 1,536
 	}
 	inline := func(roles ...string) func(*plan.PoolPlan) {
 		return func(p *plan.PoolPlan) {
@@ -130,5 +131,45 @@ func TestDSV4V021RunsTheIndexerBesideTheCompressor(t *testing.T) {
 		if b == 8 && scored[i] <= now[i] {
 			t.Errorf("%d requests: scoring in line takes %g s, not above %g beside the compressor", b, scored[i], now[i])
 		}
+	}
+}
+
+// GIVEN DeepSeek-V4-Pro at v0.21, whose compressor kernel works only for a token that ends a 128-token window, and at v0.25, whose does not wait for one
+// WHEN one of a decode step's 16 requests reaches a multiple of 128 tokens instead of the token before it
+// THEN the v0.21 step is clearly longer and the v0.25 step is not, a second request that gets there with it adds next to nothing, and the same requests
+// stated by totals cost the same.
+func TestDSV4V021StepsAreLongWhereARequestFillsAWindow(t *testing.T) {
+	step := func(m *Model, filling int) int64 {
+		var listed []ReqShape
+		var totals kernel.DecodeTotals
+		bounds, ok := m.DecodeBounds()
+		if !ok {
+			t.Fatal("the model prices no decoders from totals")
+		}
+		for i := range 16 {
+			computed := 1290
+			if i < filling {
+				computed = 1407 // its token is the 1,408th
+			}
+			listed = append(listed, ReqShape{Scheduled: 1, Computed: computed, PromptLen: 1000})
+			totals.Add(computed+1, bounds)
+		}
+		each := m.StepTimeOfShapes(listed)
+		if sum := m.StageTimesOfTotals(nil, &totals, false); sum[0] != each {
+			t.Errorf("%d requests fill a window: %d us listed and %d by totals", filling, each, sum[0])
+		}
+		return each
+	}
+	old := openDSV4(t, draftDoc("deepseek-v4-pro", "b200", tp8, dsv4V21))
+	later := openDSV4(t, draftDoc("deepseek-v4-pro", "b200", tp8, ", vllm_build: deepseek-v4-v0.25"))
+	none, one, two := step(old, 0), step(old, 1), step(old, 2)
+	if r := float64(one) / float64(none); r < 1.2 {
+		t.Errorf("v0.21: %d us where no request fills a window and %d where one does", none, one)
+	}
+	if r := float64(two) / float64(one); r > 1.02 {
+		t.Errorf("v0.21: %d us where one request fills a window and %d where two do", one, two)
+	}
+	if none, one := step(later, 0), step(later, 1); float64(one) > 1.02*float64(none) {
+		t.Errorf("v0.25: %d us where no request fills a window and %d where one does", none, one)
 	}
 }

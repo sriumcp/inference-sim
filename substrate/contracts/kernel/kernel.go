@@ -413,12 +413,21 @@ type DecodeBound struct {
 	Entry int
 	// Cap is the most entries counted. Zero means no cap.
 	Cap int
+	// Ends counts, instead of the entries read, the entry the request's last token fills: 1 where ctx is a whole
+	// number of entries. Cap is not read.
+	Ends bool
 }
 
 // Term is the bound's value for one request at context ctx: min(ceil(ctx / Entry), Cap), or
-// ceil(ctx / Entry) with no cap. A context at or below zero reads nothing.
+// ceil(ctx / Entry) with no cap. A context at or below zero reads nothing. With Ends it is 1 or 0.
 func (d DecodeBound) Term(ctx int) int64 {
 	if ctx <= 0 {
+		return 0
+	}
+	if d.Ends {
+		if ctx%d.Entry == 0 {
+			return 1
+		}
 		return 0
 	}
 	n := (ctx + d.Entry - 1) / d.Entry

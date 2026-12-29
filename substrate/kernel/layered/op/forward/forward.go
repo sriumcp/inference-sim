@@ -8,6 +8,7 @@ package forward
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
@@ -70,6 +71,8 @@ type Lowerer struct {
 	// entryRow is rowOf by the plan's own entries: a step asks it for every problem.
 	entryRow map[*plan.LoweredLayer]facts.RowID
 	byLV     map[[2]string]facts.RowID
+	// ends are the plan's WindowEnds, in the order DecodeBounds states them.
+	ends []kernel.DecodeBound
 }
 
 var _ op.Lowerer = (*Lowerer)(nil)
@@ -78,6 +81,15 @@ var _ op.Lowerer = (*Lowerer)(nil)
 // incomplete (Layer 5, Layer 2).
 func New(p *plan.PoolPlan) (*Lowerer, error) {
 	o := &Lowerer{Plan: p, rowOf: map[plan.KernelImpl]facts.RowID{}, byLV: map[[2]string]facts.RowID{}}
+	for i := range p.Forward {
+		l := &p.Forward[i]
+		if l.Role != plan.RoleCompressor || l.Shape.M != shapeflag.TritonCache || l.Shape.Window <= 0 {
+			continue
+		}
+		if b := WindowEnds(l.Shape.Window); !slices.Contains(o.ends, b) {
+			o.ends = append(o.ends, b)
+		}
+	}
 	add := func(k plan.KernelImpl) error {
 		if _, ok := o.rowOf[k]; ok {
 			return nil
@@ -271,8 +283,30 @@ func (o *Lowerer) GroupTokens(c *op.Counts, n int) int64 {
 	return max(int64(c.GroupTokens), t)
 }
 
-// DecodeBounds: the operators read decoders' totals only (count and context sum), no bound.
-func (o *Lowerer) DecodeBounds() ([]kernel.DecodeBound, bool) { return nil, true }
+// DecodeBounds: the operators read decoders' totals (count and context sum) and, where a compressor's kernel runs its work
+// only for a token that ends a window (shapeflag.TritonCache), how many do.
+func (o *Lowerer) DecodeBounds() ([]kernel.DecodeBound, bool) { return o.ends, true }
+
+// WindowEnds is the bound that counts the tokens which end a window of ratio tokens.
+func WindowEnds(ratio int) kernel.DecodeBound { return kernel.DecodeBound{Entry: ratio, Ends: true} }
+
+// Ends is how many tokens of s end a window of ratio tokens. ok is false where the plan states no such bound.
+func (o *Lowerer) Ends(s *op.Shape, ratio int) (n int64, ok bool) {
+	i := slices.Index(o.ends, WindowEnds(ratio))
+	if i < 0 {
+		return 0, false
+	}
+	if i < len(s.Decodes.Bounded) {
+		n += s.Decodes.Bounded[i]
+	}
+	if i < len(s.Verifies.Rows) {
+		n += s.Verifies.Rows[i]
+	}
+	for _, r := range s.Prefill {
+		n += int64((r.Computed+r.Scheduled)/ratio - r.Computed/ratio)
+	}
+	return n, true
+}
 
 // Passes: one target pass, no micro-batches; a parallel-block drafter's are its context pass, which
 // runs whether or not a request drafts, then its block and its sequential head (op.PassContext to

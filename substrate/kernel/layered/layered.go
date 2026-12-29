@@ -730,15 +730,17 @@ type asked struct {
 func (c *Core) askedAgain() bool {
 	a, s := &c.asked, &c.shape
 	same := func(x, y *kernel.DecodeTotals) bool {
-		return x.Count == y.Count && x.Context == y.Context && x.Longest == y.Longest && x.Width == y.Width && slices.Equal(x.Bounded, y.Bounded)
+		return x.Count == y.Count && x.Context == y.Context && x.Longest == y.Longest && x.Width == y.Width && slices.Equal(x.Bounded, y.Bounded) &&
+			slices.Equal(x.Rows, y.Rows)
 	}
 	if a.ok && a.shape.Counts == s.Counts && a.shape.DecodeThreshold == s.DecodeThreshold && same(&a.shape.Decodes, &s.Decodes) &&
 		same(&a.shape.Verifies, &s.Verifies) && slices.Equal(a.shape.Prefill, s.Prefill) && same(&a.drafts, &c.drafts) {
 		return true
 	}
 	bounded, prefill := append(a.shape.Decodes.Bounded[:0], s.Decodes.Bounded...), append(a.shape.Prefill[:0], s.Prefill...)
+	rows := append(a.shape.Verifies.Rows[:0], s.Verifies.Rows...)
 	a.shape, a.drafts, a.ok = *s, c.drafts, false
-	a.shape.Decodes.Bounded, a.shape.Prefill = bounded, prefill
+	a.shape.Decodes.Bounded, a.shape.Prefill, a.shape.Verifies.Rows = bounded, prefill, rows
 	return false
 }
 
@@ -775,7 +777,7 @@ func (c *Core) read(b kernel.Batch) {
 	// decoders.
 	var v kernel.DecodeTotals
 	if w := b.Decodes.RowWidth(); w > 1 {
-		v = kernel.DecodeTotals{Count: d.Count, Context: d.Context, Longest: d.Longest, Width: w}
+		v = kernel.DecodeTotals{Count: d.Count, Context: d.Context, Longest: d.Longest, Width: w, Rows: b.Decodes.Rows}
 		clear(c.bounded)
 		d = kernel.DecodeTotals{Bounded: c.bounded}
 	}

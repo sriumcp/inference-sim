@@ -155,14 +155,6 @@ func (g Geometry) EmitTimesRatio(ratio int64) int64 {
 	return e
 }
 
-// anyEmits is the chance that a step emits a record at ratio: certain where a prefill chunk crosses a window's end.
-func (g Geometry) anyEmits(ratio int64) float64 {
-	if g.Bp > 0 && (g.Pfx+g.Sqp)/ratio > g.Pfx/ratio {
-		return 1
-	}
-	return 1 - math.Pow(1-1/float64(ratio), float64(g.Bd+g.Bp))
-}
-
 // hyperConn (_mhc_post_pre): entry Shape N the hidden size, K the hc multiplier, M the sinkhorn
 // iterations, Heads FirstBlock or SeparateMix, Window NormFused or 0. Row: the TileLang mHC row; the prenorm GEMM runs on DeepGEMM's.
 func hyperConn(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
@@ -280,7 +272,12 @@ func compressor(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 	store := motif.Shape{M: t, N: hd, K: rec, Batch: geo.EmitTimesRatio(r), Groups: r, Flags: g}
 	if l.Shape.M == shapeflag.TritonCache {
 		store.Flags |= mcsa.FlagTriton
-		store.Coll.Bytes = mcsa.Bits(geo.anyEmits(r))
+		// The kernel's programs return at once unless their token ends a window, so a step where none does skips the work.
+		ends, ok := o.Ends(s, l.Shape.Window)
+		if !ok {
+			return dst, fmt.Errorf("layer 5 (operators): compressor entry (layer %d): no count of the tokens that end a window of %d", l.Layer, r)
+		}
+		store.Batch, store.Coll.Bytes = ends*r, mcsa.Bits(float64(min(ends, 1)))
 	}
 	return append(dst,
 		ew(tr, t*hd*2, t*save/2, t*save/2, 4, 0, g),
@@ -597,9 +594,10 @@ func sparseMetadata(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst [
 // moves only what a role does not read reuses its priced terms.
 
 // compressorKey: the padded tokens and the records emitted (EmitTimesRatio).
-func compressorKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+func compressorKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
 	g := geometryFor(o, s)
-	return op.ContextKey{o.Padded(&s.Counts), g.Bd, g.Bp, g.Sqp, g.Pfx}, true
+	ends, _ := o.Ends(s, l.Shape.Window)
+	return op.ContextKey{o.Padded(&s.Counts), g.Bd, g.Bp, g.Sqp, g.Pfx, ends}, true
 }
 
 // indexerKey: the padded tokens, the decode rows, their requests and their compressed length, the prefill rows.
