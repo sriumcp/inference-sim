@@ -14,6 +14,7 @@ package config
 //   - deepep_config is read where DeepEP's buffer is made (layers/moe/token_dispatcher/deepep.py DeepEPConfig) and by
 //     two-batch overlap (batch_overlap/operations_strategy.py), which is not accepted. Without an all-to-all, and with
 //     MegaMoE, the dispatcher is the standard one (fused_moe_triton/layer.py create_moe_dispatcher), and nothing reads it.
+//   - enable_w4a4_mxfp4_megamoe is read by MegaMoE alone (layers/moe/mega_moe.py _mega_moe_mma_type).
 //   - load_snapshot_publish_interval. The data-parallel controller here reads the ranks' loads as they are when it looks
 //     (core/sglang dpgroup.go), which is what publishing after every step gives it.
 func checkDeepseekV4Settings(args *ServerArgs, in Input) error {
@@ -26,6 +27,9 @@ func checkDeepseekV4Settings(args *ServerArgs, in Input) error {
 	}
 	if args.DeepepConfig != nil && args.MoeA2aBackend != "none" && args.MoeA2aBackend != "megamoe" {
 		return refuse("deepep_config", *args.DeepepConfig, "Resolve models DeepEP's configuration only where no DeepEP dispatcher reads it (moe_a2a_backend none or megamoe)")
+	}
+	if args.EnableW4a4Mxfp4Megamoe && (!v4 || args.MoeA2aBackend != "megamoe" || !in.Chip.isSM100()) {
+		return refuse("enable_w4a4_mxfp4_megamoe", true, "Resolve models 4-bit activations for DeepSeek-V4's MXFP4 experts on MegaMoE on compute capability 10 only")
 	}
 	if args.EnableDeepseekV4Fp4Indexer {
 		if !v4 {

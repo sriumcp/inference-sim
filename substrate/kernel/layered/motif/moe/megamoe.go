@@ -30,20 +30,20 @@ const (
 // pulls their rows from the other ranks, runs both products and pushes the results back while it computes, and adds a token's
 // rows. The engine quantizes the rows in a launch of its own before it. Shape as TRTLLM's: M the group's tokens.
 //
-// Shared memory carries every byte in from the loads and out to the tensor cores, the weights unpacked to 8 bits.
+// Shared memory carries every byte in from the loads and out to the tensor cores, the weights unpacked to 8 bits. With MXFP4
+// activations (mma_type mxf4xmxf4, sm100_fp8_fp4_mega_moe.cuh at sgl-deep-gemm 0.1.5.post3 and 0.1.7) both operands stay packed
+// in 4 bits all the way to the tensor cores' own 4-bit product.
 func megaMoE(s *motif.Shape, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
 	ep := EPOf(s.Flags)
-	if s.In != plan.DtypeMXFP4 || s.Out != plan.DtypeFP8 || ep < 2 || s.N <= 0 || s.K <= 0 || s.Batch <= 0 || s.Groups < ep {
+	acts, flops, packed := trtform.ExpertsMXFP48.Activation, trtform.FP8Flops, 1.0
+	if s.Out == plan.DtypeMXFP4 {
+		acts, flops, packed = trtform.ExpertsMXFP48.Weight, trtform.FP4Flops, motifs.Ratio(1, 2)
+	}
+	if s.In != plan.DtypeMXFP4 || s.Out != plan.DtypeFP8 && s.Out != plan.DtypeMXFP4 || ep < 2 || s.N <= 0 || s.K <= 0 || s.Batch <= 0 || s.Groups < ep {
 		return dst, fmt.Errorf("mega moe: %q weights with %q activations over %d ranks, shape %+v", s.In, s.Out, ep, *s)
 	}
 	r, graph, sms := trtRoutingOf(s), motifs.Graph(s), float64(env.SMs)
-	expected, rows := motifs.Ratio(r.T*r.K, r.E), int64(0)
-	for _, c := range megaTiles {
-		if expected <= c.upTo {
-			rows = c.rows
-			break
-		}
-	}
+	rows := megaRowsOf(s.Flags, motifs.Ratio(r.T*r.K, r.E), r.L)
 	tiles, active, pairs := r.Tiles(rows), r.Active(), r.LocalPairs()
 	tileRows := min(r.Tiles(megaRows)*megaRows/tiles, float64(rows))
 	own := max(motifs.Ratio(r.T, ep), 1)
@@ -54,7 +54,7 @@ func megaMoE(s *motif.Shape, env *motif.Env, dst []motif.Work) ([]motif.Work, er
 	// A rank's link carries the picks of its own tokens one way and those of the group's on its experts the other, in both
 	// phases: the rows out and their results back. The larger fills it.
 	moved := max(pairs, own*float64(r.K)) * away
-	row := func(n int64) float64 { return float64(n) * trtform.ExpertsMXFP48.Activation }
+	row := func(n int64) float64 { return float64(n) * acts }
 
 	pre := motif.NewWork()
 	pre.Grid, pre.Units, pre.Dep, pre.Graph = min(own, sms), min(own, sms), 1, graph
@@ -66,8 +66,8 @@ func megaMoE(s *motif.Shape, env *motif.Env, dst []motif.Work) ([]motif.Work, er
 		units := tiles * columns
 		deep, wide := trtBlocksOf(units, r.Balanced, sms)
 		steps := float64(motifs.Cdiv(in, megaBlock))
-		shared := (tileRows + megaBlock) * (2 * megaBlock) / trtform.SharedBytes
-		mma := 2 * megaBlock * megaBlock * tileRows / trtform.FP8Flops
+		shared := (tileRows + megaBlock) * (2 * megaBlock) * packed / trtform.SharedBytes
+		mma := 2 * megaBlock * megaBlock * tileRows / flops
 		weights := float64(out*in) * trtform.ExpertsMXFP48.Weight
 		w := motif.NewWork()
 		w.Grid, w.Units, w.Graph = wide, wide, graph
@@ -75,7 +75,7 @@ func megaMoE(s *motif.Shape, env *motif.Env, dst []motif.Work) ([]motif.Work, er
 		w.HBM = active * weights
 		w.L2 = tiles*weights + units*row(in/2)*tileRows + pairs*(row(in)+wrote)
 		w.LinkBytes, w.Overlapped = moved*link, true
-		w.Products = 2 * units * steps * megaBlock * megaBlock * tileRows * trtform.ProductFlops / trtform.FP8Flops
+		w.Products = 2 * units * steps * megaBlock * megaBlock * tileRows * trtform.ProductFlops / flops
 		return w
 	}
 	up, down := half(2*s.N, s.K, row(s.N), row(s.K)), half(s.K, s.N, 0, float64(s.K*bf16))

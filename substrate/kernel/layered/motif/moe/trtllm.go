@@ -27,6 +27,9 @@ func scaledBytes(n int64) float64 { return motifs.Ratio(n*(scaledRows+scaleBytes
 
 // trtFormat is the counted kernels of s's formats. False with no error is fp8 weights with block scales.
 func trtFormat(s *motif.Shape) (*trtform.ExpertFormat, bool, error) {
+	if s.Flags&FlagMegaMoE != 0 {
+		return &trtform.ExpertsMXFP48, true, nil // the tile is DeepGEMM's own choice (megaRowsOf), whatever the activations
+	}
 	switch [2]plan.Dtype{s.In, s.Out} {
 	case [2]plan.Dtype{plan.DtypeMXFP4, plan.DtypeBF16}:
 		return &trtform.ExpertsMXFP4, true, nil

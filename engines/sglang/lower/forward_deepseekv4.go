@@ -40,8 +40,10 @@ const (
 // experts over the ranks' gathered tokens or, where the experts are split over the ranks, on DeepGEMM's MegaMoE; the decode
 // in a full graph; an EAGLE chain on the checkpoint's own drafter.
 //
-// Assumed, since no recorded argument says it: a pool that splits its experts over data-parallel ranks sets
-// SGLANG_OPT_USE_DEEPGEMM_MEGA_MOE, as SGLang's recipe for that layout does (no other runner takes MXFP4 experts there).
+// Under attention data parallelism without an all-to-all every rank gathers the ranks' rows. Where the experts are split too,
+// a rank runs its own over all of them, and one reduce-scatter adds the shares (config.Release.MegaMoEUnstated: up to v0.5.14
+// such a pool is taken to run MegaMoE). Not priced: the gather of the step's token ids, eight bytes a row once a step, which
+// only a hash-routed layer reads.
 func lowerDeepseekV4(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, rel config.Release) error {
 	arch, tp, par := g.Global.Architecture, a.TpSize, ParallelOf(a)
 	refuse := func(format string, args ...any) error {
@@ -49,20 +51,25 @@ func lowerDeepseekV4(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chi
 	}
 	dp, major := par.AttnDPEnabled, 0
 	major, _ = chip.CapabilityMajor()
-	mega := dp && a.EpSize > 1
+	a2a := a2aBackend(a)
+	mega := a2a == "megamoe" || rel.MegaMoEUnstated && dp && a.EpSize > 1
 	switch {
 	case major != 10 && major != 9:
 		return refuse("on compute capability %d", major)
 	case a.PpSize > 1 || a.AttnCpSize > 1 || a.MoeDenseTpSize != nil || !dp && (par.AttnTPSize != tp || a.EpSize > 1):
 		return refuse("beyond tensor parallelism (pp %d, cp %d, ep %d, attention dp %t)", a.PpSize, a.AttnCpSize, a.EpSize, dp)
-	case dp && (par.AttnTPSize != 1 || par.NumDPRanks != tp || major != 10 || mega && a.EpSize != tp):
+	case dp && (par.AttnTPSize != 1 || par.NumDPRanks != tp || major != 10 || a.EpSize > 1 && a.EpSize != tp):
 		return refuse("under attention data parallelism of %d ranks at attention tp %d, ep %d", par.NumDPRanks, par.AttnTPSize, a.EpSize)
-	case a.SpeculativeAlgorithm != nil && (dp || !chainDrafts(a, g, p)):
-		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator, without attention data parallelism)", *a.SpeculativeAlgorithm)
+	case mega && (!dp || a.EpSize != tp):
+		return refuse("on MegaMoE without its experts split over data-parallel ranks (attention dp %t, ep %d of %d)", dp, a.EpSize, tp)
+	case a2a == "megamoe" && rel.MegaTiles == config.MegaTilesV026:
+		return refuse("on the MegaMoE of v0.5.21 and later, whose gate and shared expert run inside it")
+	case a.SpeculativeAlgorithm != nil && !chainDrafts(a, g, p):
+		return refuse("under speculative decoding %s (the MTP drafter is lowered for an EAGLE/NEXTN chain at top-k 1 on the checkpoint's own speculator)", *a.SpeculativeAlgorithm)
 	case a.KvCacheDtype != "auto" && a.KvCacheDtype != "fp8_e4m3":
 		return refuse("over a %s cache", a.KvCacheDtype)
-	case a.MoeRunnerBackend != map[int]string{9: "marlin", 10: "flashinfer_mxfp4"}[major] || a2aBackend(a) != "none" || a.Fp8GemmRunnerBackend != "auto":
-		return refuse("on compute capability %d with moe_runner_backend %s, a2a %s, fp8_gemm_runner_backend %s", major, a.MoeRunnerBackend, a2aBackend(a), a.Fp8GemmRunnerBackend)
+	case a.MoeRunnerBackend != map[int]string{9: "marlin", 10: "flashinfer_mxfp4"}[major] && !(mega && a.MoeRunnerBackend == "auto") || a2a != "none" && a2a != "megamoe" || a.Fp8GemmRunnerBackend != "auto":
+		return refuse("on compute capability %d with moe_runner_backend %s, a2a %s, fp8_gemm_runner_backend %s", major, a.MoeRunnerBackend, a2a, a.Fp8GemmRunnerBackend)
 	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other == plan.LaunchGraph:
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
 	}
@@ -75,9 +82,19 @@ func lowerDeepseekV4(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chi
 		f.keys = mxfp4Format
 	}
 	f.deepseekForward = deepseekForward{into: &p.Forward, mode: shapeflag.SeparateSelection, aligned: shapeflag.ActFP8Group, expertsRow: rowTRTExperts, p: p, tp: tp, attnTP: par.AttnTPSize,
-		dp: dp, ep: 1, fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize}
+		dp: dp, ep: max(a.EpSize, 1), fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize}
+	if f.ep > 1 && !mega {
+		f.mode |= shapeflag.OwnTokens
+		f.scatter = shapeflag.ScattersInOne
+	}
 	if major == 9 {
 		f.mode, f.aligned, f.expertsRow, f.streamMax = 0, 0, rowJITMoE, dsv4StreamTokens9
+	}
+	if mega {
+		f.megaMode = shapeflag.MegaMoE | map[config.MegaTiles]int{config.MegaTilesV020: shapeflag.MegaTilesV020, config.MegaTilesV026: shapeflag.MegaTilesV026}[rel.MegaTiles]
+		if a.EnableW4a4Mxfp4Megamoe {
+			f.aligned = shapeflag.ActMXFP4
+		}
 	}
 	if n := len(p.Graphs.Buckets); n > 0 {
 		f.decodeMax = p.Graphs.Buckets[n-1] * (p.Drafts.Chain + 1) // a verify brings a request's drafts and its last token
@@ -105,7 +122,7 @@ func lowerDeepseekV4(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chi
 			CodeHash: blissglang.Upstream.Commit, Toolkit: "cpython"}})
 	if p.Drafts.Chain > 0 {
 		f.into = &p.DraftLayers
-		if err := f.drafter(g.Speculator.Stack.Expand(), kinds); err != nil {
+		if err := f.drafter(g.Speculator.Stack.Expand(), kinds, a.EnableDpLmHead); err != nil {
 			return err
 		}
 	}
@@ -135,6 +152,7 @@ type deepseekV4Forward struct {
 	streamMax int
 	major     int               // the GPU's compute capability, 9 or 10
 	mega      bool              // the routed experts run on MegaMoE, split over the data-parallel ranks
+	megaMode  int               // MegaMoE's bits of the experts' entry
 	rows      int               // which new tokens are query rows of their own (shapeflag.TokenRows, PromptRows)
 	keys      units.QuantFormat // the index's cached keys, where they are 4-bit (enable_deepseek_v4_fp4_indexer)
 }
@@ -387,7 +405,7 @@ func (f *deepseekV4Forward) megaMoE(i int, kind *model.LayerKind) error {
 	}
 	f.join(i, true)
 	f.router(i, router.N, false)
-	f.entry(i, plan.RoleExperts, f.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: f.H, Heads: f.mode | shapeflag.MegaMoE, HeadDim: f.aligned, KVHeads: f.tp,
+	f.entry(i, plan.RoleExperts, f.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N, K: f.H, Heads: f.mode | f.megaMode, HeadDim: f.aligned, KVHeads: f.tp,
 		Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: mxfp4Format}, false)
 	f.entry(i, plan.RoleGatedMLP, r, plan.PrimitiveShape{N: up.N / 2, K: f.H, M: f.decodeMax, Format: format}, false)
 	f.addShared(i)
@@ -397,7 +415,7 @@ func (f *deepseekV4Forward) megaMoE(i int, kind *model.LayerKind) error {
 // drafter is one pass of the checkpoint's MTP layer (DeepseekV4ForCausalLMNextN): the shared embedding, the norm and the
 // projection of the target's hyper-connection streams, those of the embedding and their sum, one decoder layer that attends
 // its window alone, the last post-mix, the streams' head in PyTorch, the norm and the shared head.
-func (f *deepseekV4Forward) drafter(stack []string, kinds map[string]*model.LayerKind) error {
+func (f *deepseekV4Forward) drafter(stack []string, kinds map[string]*model.LayerKind, wholeHead bool) error {
 	if len(stack) != 1 || kinds[stack[0]] == nil {
 		return fmt.Errorf("layer 6 (engine lowering): DeepSeek-V4's drafter is one layer; the graph states %v", stack)
 	}
@@ -411,7 +429,7 @@ func (f *deepseekV4Forward) drafter(stack []string, kinds map[string]*model.Laye
 	}
 	f.opens = false
 	const width = bf16Bytes
-	f.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: f.H}, true)
+	f.entry(0, plan.RoleEmbedding, rowTritonGat, plan.PrimitiveShape{N: f.H}, !f.dp)
 	f.entry(0, plan.RoleSparseMetadata, rowTritonEW, plan.PrimitiveShape{Window: att.Window, M: 1, Heads: 1, KVHeads: f.rows}, false).Eager = true
 	for _, x := range []struct {
 		n    *model.Node
@@ -428,11 +446,13 @@ func (f *deepseekV4Forward) drafter(stack []string, kinds map[string]*model.Laye
 	if err := f.block(0, kind); err != nil {
 		return err
 	}
-	f.entry(0, plan.RoleAllReduce, rowJITAR, plan.PrimitiveShape{N: f.H}, true)
+	if !f.dp {
+		f.entry(0, plan.RoleAllReduce, rowJITAR, plan.PrimitiveShape{N: f.H}, true)
+	}
 	f.entry(0, plan.RoleHyperHead, rowTileLang, plan.PrimitiveShape{N: f.H, K: f.hc, M: shapeflag.HeadFinalPost}, false)
 	f.stream(0, rowAt, f.hc*f.H, f.hc*f.H*width, f.H*width, 2*f.hc)
 	f.stream(0, rowJIT, f.H, f.H*width, f.H*width, normOps)
-	f.head(0, false)
+	f.head(0, wholeHead)
 	f.entry(0, plan.RoleGreedySampler, rowJIT, plan.PrimitiveShape{N: f.V}, false)
 	return nil
 }

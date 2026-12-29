@@ -196,6 +196,13 @@ type Release struct {
 	// SplitHyperMix: a hyper-connection's post-mix and the next one's pre-mix are two launches whatever the tokens; v0.5.18 fuses
 	// them up to 32 (SGLANG_OPT_FUSE_MHC_POST_PRE).
 	SplitHyperMix bool
+	// MegaMoEUnstated: a DeepSeek-V4 pool that splits its experts over data-parallel ranks is taken to run DeepGEMM's MegaMoE
+	// though it states no all-to-all: SGLang's recipes for these releases turn it on by a variable that their records leave out
+	// (SGLANG_OPT_USE_DEEPGEMM_MEGA_MOE), which later releases write into moe_a2a_backend.
+	MegaMoEUnstated bool
+	// MegaTiles is how the release's sgl-deep-gemm chooses MegaMoE's tiles (get_block_config_for_mega_moe; pyproject.toml pins
+	// 0.1.7 at v0.5.19, 0.2.0 at v0.5.20, 0.2.3.post2 at v0.5.23 and 0.2.9 at v1.0.0).
+	MegaTiles MegaTiles
 	// LengthsOnGPU are the attention backends that take a step's sequence lengths from the GPU, by the names of
 	// attention_backend. For any other, the overlap scheduler of a speculating server copies the lengths to the host before
 	// it prepares a step, and so waits until the last verify has published them (decide_needs_cpu_seq_lens and
@@ -232,6 +239,16 @@ const (
 	GateOneWidth   = "dsv3_router_gemm"
 	GateTiny       = "tiny_gemm"
 	GateTinyTensor = "tiny_gemm+mma"
+)
+
+// MegaTiles names a choice of MegaMoE's tiles.
+type MegaTiles int
+
+// The choices, by the first sgl-deep-gemm that makes them; the zero value is the pin's.
+const (
+	MegaTilesV026 MegaTiles = iota
+	MegaTilesV020
+	MegaTilesV010
 )
 
 // change is what the releases from one to another, both included, run where the pin runs something else. No from is the
@@ -281,7 +298,7 @@ var changes = []change{
 	{"", "v0.5.14", func(r *Release) {
 		r.SplitQueryKeyNorm, r.OneCTATopK, r.OneShapeFewRows, r.NoDraftPrefillGraph = true, true, true, true
 		r.NoDraftTuning = true
-		r.PromptsAsDecodes, r.PacksOutputScales = true, true
+		r.PromptsAsDecodes, r.PacksOutputScales, r.MegaMoEUnstated = true, true, true
 	}, "", ""},
 	{"v0.5.14", "v0.5.14", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha"} }, "", ""},
 	{"", "v0.5.15", func(r *Release) { r.NoFlashInferPrefill, r.SerialQuantizer = true, true }, "", ""},
@@ -298,6 +315,8 @@ var changes = []change{
 	{"", "v0.5.17", func(r *Release) { r.SlowMaskedVerify = true }, "", "20260812"},
 	{"", "v0.5.17", func(r *Release) { r.AddsSharedApart = true }, "", "20260805"},
 	{"", "v0.5.17", func(r *Release) { r.IndexKeysEverywhere = true }, "", "20260817"},
+	{"", "v0.5.19", func(r *Release) { r.MegaTiles = MegaTilesV010 }, "", ""},
+	{"v0.5.20", "v0.5.23", func(r *Release) { r.MegaTiles = MegaTilesV020 }, "", ""},
 	{"v0.5.18", "v0.5.20", func(r *Release) { r.AddsSharedAtAnySize = true }, "20260805", ""},
 	{"", "v0.5.18", func(r *Release) { r.SplitDecodeConv, r.NoHopperFlashInferPrefill = true, true }, "", ""},
 	{"", "v0.5.18", func(r *Release) { r.OneCTAPrefillTopK = true }, "", "20260821"},

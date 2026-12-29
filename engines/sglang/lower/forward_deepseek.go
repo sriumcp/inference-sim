@@ -193,6 +193,7 @@ type deepseekForward struct {
 	attnTP    int // the ranks of one attention group; below tp under attention data parallelism (dp)
 	headTP    int // the ranks the vocabulary is split over
 	dp        bool
+	scatter   int         // the data-parallel scatter's shapeflag.ScattersInOne
 	stored    model.DType // the checkpoint's weight type
 	cache     plan.Dtype
 	arRow     forwardRow
@@ -400,7 +401,7 @@ func (f *deepseekForward) mlp(i int, kind *model.LayerKind) error {
 	if f.dp {
 		decodeMax *= f.tp // the ranks' padded decode buckets
 		f.entry(i, plan.RoleDPGather, rowJITAR, plan.PrimitiveShape{N: f.H, K: customARMaxBytes}, true)
-		defer f.entry(i, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: f.H, K: customARMaxBytes}, true)
+		defer f.entry(i, plan.RoleDPScatter, rowJITAR, plan.PrimitiveShape{N: f.H, M: f.scatter, K: customARMaxBytes}, true)
 	}
 	ex := nodeOf(kind, model.Op("GroupedGEMM"), "experts")
 	up, side, fp4Experts := gemm("mlp_gate_up"), 0, false

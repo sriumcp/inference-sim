@@ -25,6 +25,8 @@ const OwnTokens = 1
 // PaddedToTile says the engine pads the intermediate size to a work tile's 128 rows whatever the format (SGLang's
 // fused_moe_triton/layer.py); without it each format has its own multiple (vLLM's fused_moe/oracle, trtform.ExpertFormat.Inter).
 // MegaMoE says DeepGEMM's MegaMoE runs the experts of the data-parallel group, with the exchange of its tokens and results.
+// MegaTilesV020 and MegaTilesV026 say its tiles are chosen as sgl-deep-gemm 0.2.0 to 0.2.5 do and as 0.2.6 and later do;
+// neither, as DeepGEMM 0.1 does.
 const (
 	SeparateSelection = 2
 	PackInTorch       = 4
@@ -37,6 +39,8 @@ const (
 	ScalesInOrder     = 512
 	CastsBias         = 1024
 	RoutesApart       = 2048
+	MegaTilesV020     = 1 << 19
+	MegaTilesV026     = 1 << 20
 	LinkedToQuantizer = 4096 // FlashInfer's call is a dependent launch behind the quantizer (plan.LoweredLayer.Linked)
 	// HandsOverRows: the call ends with its second product, and the layer's all-reduce adds each token's rows itself. That
 	// entry (RoleAllReduceNorm) states them: Shape.M the experts a token takes, Shape.KVHeads the ranks that share them.
@@ -69,6 +73,10 @@ const (
 // elements of a row with an fp32 scale each (W4A8, kFp8Dynamic128Sym; DeepSeek-V4's MXFP8 MoE
 // activations on sm_90, oracle/mxfp4.py:644-667@3b3ffc97). 0: bf16 activations.
 const ActFP8Group = 128
+
+// ActMXFP4 is a MegaMoE entry's Shape.HeadDim for MXFP4 activations: 4-bit elements in groups of 32 under a scale of a byte
+// (deep_gemm mma_type mxf4xmxf4).
+const ActMXFP4 = 32
 
 // MarlinSigmoid and MarlinOwnTokens are bits of the Shape.Heads of an MXFP8 entry on the Marlin row: the router scores with
 // a sigmoid and a correction bias over fp32 logits, and the expert-parallel ranks (Shape.KVHeads) split the experts inside
@@ -398,3 +406,7 @@ const (
 // SummedInPlace, in an all_reduce entry's Shape.Heads, says that the rows already stand in the symmetric-memory buffer the
 // all-reduce runs in and that its sum is read there, so nothing is copied in or out.
 const SummedInPlace = 1
+
+// ScattersInOne is a data-parallel scatter's Shape.M where one reduce-scatter adds the ranks' shares and hands each its rows
+// in every step, however the gather before it ran (SGLang's should_use_dp_reduce_scatterv).
+const ScattersInOne = 2

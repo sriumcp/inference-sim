@@ -21680,7 +21680,8 @@
       "name": "enable_w4a4_mxfp4_megamoe",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_w4a4_mxfp4_megamoe"
       },
       "status": "not_modelled",
       "evidence": {

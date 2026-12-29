@@ -44,6 +44,9 @@ const (
 	FlagPaddedToTile uint32 = 1 << 25
 	// FlagMegaMoE runs the experts of a data-parallel group and their exchange as DeepGEMM's one launch (MegaMoE).
 	FlagMegaMoE uint32 = 1 << 26
+	// FlagMegaV020 and FlagMegaV026 choose MegaMoE's tiles as sgl-deep-gemm does from 0.2.0 and from 0.2.6 (megaRowsOf).
+	FlagMegaV020 uint32 = 1 << 10
+	FlagMegaV026 uint32 = 1 << 11
 	// FlagRoutesApart is FlashInfer up to 0.6.7 on DeepSeek's routing: the choice of the experts is a launch before the sort.
 	FlagRoutesApart uint32 = 1 << 27
 	// FlagHandsOverRows ends the experts' launches with the second product: a later kernel adds each token's rows.

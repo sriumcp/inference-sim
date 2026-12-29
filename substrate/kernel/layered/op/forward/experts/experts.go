@@ -77,7 +77,11 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	in, out := plan.DtypeFP8, plan.DtypeFP8
 	if l.Shape.Format == MXFP4 {
 		in = plan.DtypeMXFP4
-		if l.Shape.HeadDim != shapeflag.ActFP8Group {
+		switch l.Shape.HeadDim {
+		case shapeflag.ActFP8Group:
+		case shapeflag.ActMXFP4:
+			out = plan.DtypeMXFP4
+		default:
 			out = plan.DtypeBF16
 		}
 	} else if l.Shape.Format == NVFP4 {
@@ -144,6 +148,12 @@ func trtllm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, t, k, n, h, 
 	if mega {
 		s.Flags |= mm.FlagMegaMoE
 		s.Own = t // the ranks hold different rows in an eager step
+		if l.Shape.Heads&shapeflag.MegaTilesV020 != 0 {
+			s.Flags |= mm.FlagMegaV020
+		}
+		if l.Shape.Heads&shapeflag.MegaTilesV026 != 0 {
+			s.Flags |= mm.FlagMegaV026
+		}
 	}
 	if l.Shape.Heads&shapeflag.CastsBias != 0 {
 		dst = append(dst, stream(o.Row(l), e, e*fp32, e*bf16, 0, 0, g))

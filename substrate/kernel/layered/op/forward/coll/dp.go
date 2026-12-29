@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
@@ -92,7 +93,9 @@ func dpGather(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.P
 // and the copy of this rank's rows out of them (layer_boundary/ops.py:355-358; dp_scatter,
 // dp_attention.py:1076); in MAX_LEN, one reduce_scatter_tensor of the group's rows, the total send
 // buffer (layer_boundary/exit.py:76-95, dp_attention.py:1135-1136). The logits' scatter is the
-// copy alone: the gathered logits are already whole on every rank (logits_processor.py:1607-1620).
+// copy alone: the gathered logits are already whole on every rank (logits_processor.py:1607-1620). Under Shape.M ScattersInOne
+// every step reduces and scatters in one collective (layers/moe/utils.py should_use_dp_reduce_scatterv, parallel_state.py
+// reduce_scatterv), whose parts are the ranks' own rows.
 func dpScatter(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	n, err := dpEntry(l)
 	if err != nil {
@@ -104,7 +107,7 @@ func dpScatter(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.
 	if rows == 0 { // no rank samples: a drafter's pass over a prompt's chunk that is not its last
 		return dst, nil
 	}
-	if !sumLen(l, c, rows) {
+	if l.Shape.M == shapeflag.ScattersInOne || !sumLen(l, c, rows) {
 		return append(dst, problem(o.Row(l), uniformRows(rows, n), h, n, gf|mcoll.FlagReduceScatter, l.Collective.CrossesNodes)), nil
 	}
 	at, err := o.RowFor(Aten[0], Aten[1])
