@@ -77,8 +77,8 @@ func lowerInkling(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip *
 		return refuse("without the extra buffer of convolution states (strategy %s)", a.MambaRadixCacheStrategy)
 	case a.EnableTf32Matmul != nil && *a.EnableTf32Matmul || a.EnableFusedMoeSumAllReduce || a.EnableDeterministicInference:
 		return refuse("with TF32 products, the experts' sum inside their second product, or deterministic inference")
-	case g.Global.WeightDType != model.DTypeBF16:
-		return refuse("over weights stored as %s", g.Global.WeightDType)
+	case g.Global.WeightDType != model.DTypeBF16 || !storesNVFP4(g):
+		return refuse("over a checkpoint other than its bf16 one with NVFP4 experts (%s)", g.Global.WeightDType) // a bf16 one takes TRT-LLM's bf16 kernel (IM:940-948)
 	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other != plan.LaunchGraph:
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)
 	}

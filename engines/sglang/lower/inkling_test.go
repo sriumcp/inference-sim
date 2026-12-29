@@ -121,6 +121,17 @@ func TestInklingForwardRefusesWhatWasNotRead(t *testing.T) {
 	}
 }
 
+// GIVEN the bf16 checkpoint, whose routed experts run another kernel, and the NVFP4 one outside the layered core, which alone
+// prices the convolutions and the bias the graph does not state WHEN a pool is lowered THEN each is refused by name.
+func TestInklingIsRefusedWhereItsForwardIsNotStated(t *testing.T) {
+	if _, err := layeredForward(t, "inkling", "b200", 8, strings.Replace(inklingBlock, "quantization: modelopt_fp4\n", "", 1)); err == nil || !strings.Contains(err.Error(), "NVFP4 experts") {
+		t.Errorf("bf16 checkpoint: %v", err)
+	}
+	if _, err := Pool(PoolInput{Deployment: pool(t, 8, inklingBlock), Model: catalogGraph(t, "inkling-nvfp4"), Chip: chipFile(t, "b200")}); err == nil || !strings.Contains(err.Error(), "outside the layered core") {
+		t.Errorf("standard core: %v", err)
+	}
+}
+
 // A request's convolution states are three rows of every layer's six streams (mamba2_cache_params, configs/inkling.py): twice
 // a full layer's 128 key columns on a rank, twice a windowed one's 256 and twice the 6144 of the hidden state, in bf16,
 // whatever --mamba-ssm-dtype says of a temporal state the model has not. The window SGLang sizes its pools from is the

@@ -243,6 +243,10 @@ func Pool(in PoolInput) (*plan.Lowered, error) {
 			return nil, err
 		}
 	}
+	if in.Model.Global.Architecture == config.InklingArch && !layered {
+		// The other core prices what the graph states, which leaves out the short convolutions and the relative bias.
+		return nil, &NotLowered{Name: config.InklingArch + " outside the layered core", Issue: issueLower}
+	}
 	if layered {
 		rel, err := ReleaseOf(in)
 		if err != nil {
