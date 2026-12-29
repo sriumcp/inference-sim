@@ -407,6 +407,9 @@ func (f *deepseekForward) mlp(i int, kind *model.LayerKind) error {
 		}
 		fp4Experts = d == model.DTypeNVFP4
 		f.router(i, router.N, f.rel.CastsRoutingScores && f.expertsRow == rowTRTExperts)
+		if f.ep > 1 && f.expertsRow == rowTritonMoE { // topk_ids = local_expert_mapping[topk_ids] (token_dispatcher/standard.py dispatch)
+			f.entry(i, plan.RoleTokenStream, rowAt, plan.PrimitiveShape{N: ex.TopK, K: ex.TopK * 2 * expertIDBytes, M: ex.TopK * expertIDBytes, Heads: 1}, false)
+		}
 		f.entry(i, plan.RoleExperts, f.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N * f.ep / f.tp, K: f.H, Heads: f.mode | f.routing(d), HeadDim: f.aligned, KVHeads: f.ep,
 			Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: format}, false)
 	}

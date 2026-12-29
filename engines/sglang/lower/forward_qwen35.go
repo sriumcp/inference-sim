@@ -43,6 +43,7 @@ const (
 	streamOps      = 4   // a rope's, a gate's or an activation's
 	gatedNormOps   = 8   // fused_norm_gate's: RMSNorm, SiLU, product
 	bf16Bytes      = 2
+	expertIDBytes  = 4 // topk_ids and local_expert_mapping, int32
 	fp32Bytes      = 4
 	sigmoidPerElem = 1
 )
@@ -544,6 +545,11 @@ func (q *qwen35Forward) experts(i int, kind *model.LayerKind) error {
 	sequence := q.aligned
 	if q.summed && q.expertsRow == rowTritonMoE {
 		sequence += shapeflag.SummedInDown
+	}
+	if q.ep > 1 && q.expertsRow == rowTritonMoE {
+		// The rank renumbers the experts by its own, topk_ids = local_expert_mapping[topk_ids] (token_dispatcher/standard.py dispatch);
+		// FlashInfer's backends take the ids as they are.
+		aux(q.stream(i, rowAt, ex.TopK, ex.TopK*2*expertIDBytes, ex.TopK*expertIDBytes, 1, 0))
 	}
 	aux(q.entry(i, plan.RoleExperts, q.expertsRow, plan.PrimitiveShape{M: ex.TopK, N: ex.N * q.ep / q.tp, K: q.H, Heads: q.mode, HeadDim: sequence, KVHeads: q.ep, Experts: ex.Experts, Spread: ex.SpreadMilli(), SpreadGrowth: ex.GrowthMilli(), Format: format}, false))
 	q.stream(i, rowTritonEW, q.H, q.H*4*bf16Bytes, q.H*bf16Bytes, streamOps, 0).Join = true
