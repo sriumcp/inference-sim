@@ -67,7 +67,7 @@ func loopOn(r facts.RowID, l mcsa.TileLoop) op.Problem {
 
 // reused is whether the step's pass reads a selection made before it.
 func reused(l *plan.LoweredLayer, s *op.Shape) bool {
-	return l.Shape.Window == shapeflag.ReusedSelection && s.Pass > 1
+	return l.Shape.Window&shapeflag.ReusedSelection != 0 && s.Pass > 1
 }
 
 // pooledIndex (RolePooledIndex): the projection of the index's queries and keys, their norms and rotary embedding, the pooled
@@ -76,6 +76,9 @@ func reused(l *plan.LoweredLayer, s *op.Shape) bool {
 // Dtype the stored keys', Window ReusedSelection. A paged row is a query of its own, unscored where its pools all fit. A
 // captured step of few tokens runs it on the auxiliary stream, beside the layer's projection.
 func pooledIndex(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
+	if l.Shape.Window&shapeflag.ScoresPages != 0 {
+		return pageIndex(o, l, s, dst)
+	}
 	nh, hd, padded, pool, k, h := int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.N), int64(l.Shape.KVHeads), int64(l.Shape.M), int64(l.Shape.K)
 	size := int64(l.Shape.Dtype.Bits() / 8)
 	if nh <= 0 || hd <= 0 || padded < nh || pool <= 0 || k <= 0 || h <= 0 || size <= 0 || nh > blockHeads {
@@ -158,6 +161,9 @@ func prefillScores(own, tr, tk facts.RowID, l *plan.LoweredLayer, sp *Spans, g u
 
 // pooledKey: what pooledIndex reads of a step.
 func pooledKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	if l.Shape.Window&shapeflag.ScoresPages != 0 {
+		return pageIndexKey(o, l, s), true
+	}
 	if reused(l, s) {
 		return op.ContextKey{-1}, true
 	}
@@ -168,6 +174,9 @@ func pooledKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.Contex
 // selectedAttention (RoleSelectedAttention): Heads query and KVHeads key heads of HeadDim over at most M selected tokens a
 // row, from a cache of Dtype; Window how a paged row's tokens reach its kernel. The entry's row is the paged rows' kernel.
 func selectedAttention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
+	if l.Shape.Window >= shapeflag.SelectPages {
+		return pageAttention(o, l, s, dst)
+	}
 	hq, hkv, d, k := int64(l.Shape.Heads), int64(l.Shape.KVHeads), int64(l.Shape.HeadDim), int64(l.Shape.M)
 	size := int64(l.Shape.Dtype.Bits() / 8)
 	if hq <= 0 || hkv <= 0 || d <= 0 || k <= 0 || size <= 0 || l.Shape.Window < shapeflag.SelectFused || l.Shape.Window > shapeflag.SelectVarlen {
@@ -223,7 +232,10 @@ func selectedAttention(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, ds
 }
 
 // selectedKey: what selectedAttention reads of a step.
-func selectedKey(_ *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+func selectedKey(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
+	if l.Shape.Window >= shapeflag.SelectPages {
+		return pageAttentionKey(o, l, s), true
+	}
 	bd, ctx, sp := Paged(s, int64(l.Shape.M))
 	return op.ContextKey{bd, ctx, sp.Tokens, sp.Read, sp.Longest, sp.Rows}, true
 }

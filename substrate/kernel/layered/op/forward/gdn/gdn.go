@@ -15,7 +15,8 @@
 //   - mixed: causal_conv1d_fn over every row (:2349-2361), fused_post_conv_prep over the prefill
 //     rows (:2457-2471), the sigmoid-gated recurrent update over the decode rows (:2532-2550) and its
 //     output copy, then the prefill as above;
-//   - verifies: priced as the same requests listed as prefill rows (the op.Shape contract);
+//   - verifies: priced as the same requests listed as prefill rows (the op.Shape contract), or, where the entry says
+//     FusedVerify, by the kernels vLLM launches for them (fusedVerify);
 //   - with prefix caching (Window, the mamba block size): one state checkpoint copy per full block
 //     a prefill row computes (round 3's prefix term).
 //
@@ -89,7 +90,15 @@ type geometry struct {
 	Vn, Vw int64
 }
 
-func geometryOf(l *plan.LoweredLayer, s *op.Shape) geometry {
+func geometryOf(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) geometry {
+	if l.Shape.M&shapeflag.FusedVerify != 0 {
+		g := csa.GeometryFor(o, s)
+		v := geometry{Bp: g.Bp, Pp: g.Pp, Sqp: g.Sqp, Vn: g.Reqs}
+		if v.Vn > 0 {
+			v.Vw = max(int64(math.RoundToEven(float64(g.Bd)/float64(v.Vn))), 1)
+		}
+		return v
+	}
 	if l.Shape.M&shapeflag.PrefillTriton != 0 {
 		// A step that prefills verifies nothing: a request listed at the verify width there is a prompt's last chunk.
 		if vn, vw, listed := forward.VerifiesOf(s); vn > 0 && (listed == len(s.Prefill) || vn > int64(listed)) {
@@ -124,7 +133,7 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 		return dst, fmt.Errorf("layer 5 (operators): gdn core entry (layer %d): heads %d/%d, head dim %d, channels %d, conv width %d, block %d",
 			l.Layer, hv, hk, l.Shape.HeadDim, c, w, l.Shape.Window)
 	}
-	g := geometryOf(l, s)
+	g := geometryOf(o, l, s)
 	if g.Bd+g.Bp+g.Vn == 0 {
 		return dst, nil
 	}
@@ -137,6 +146,11 @@ func core(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Proble
 		dst = append(dst, tagged(tri, dispatch.ProblemElementwise, mgdn.KernelStream, motif.Shape{M: n / bf16, N: n, K: n, Batch: 1, Flags: gr}))
 	}
 	switch {
+	case l.Shape.M&shapeflag.FusedVerify != 0:
+		var err error
+		if dst, err = fusedVerify(o, l, g, c, w, hk, hv, gr, dst); err != nil {
+			return dst, err
+		}
 	case g.Vn > 0:
 		if g.Bd+g.Bp > 0 {
 			return dst, fmt.Errorf("layer 5 (operators): gdn core entry (layer %d): %d verifies beside %d decodes and %d prefills are not lowered", l.Layer, g.Vn, g.Bd, g.Bp)
@@ -214,6 +228,47 @@ func verify(l *plan.LoweredLayer, g geometry, tri facts.RowID, c, w, hk, hv int6
 	return append(dst,
 		tagged(tri, dispatch.ProblemScan, mgdn.KernelSpecVerify,
 			motif.Shape{M: g.Vn, N: g.Vw, K: c, Batch: hk, Groups: hv, Wide: [3]int64{w, kind, past}, In: l.Shape.Dtype, Flags: gr}))
+}
+
+// partedCopies are the index_select launches that part the convolution's input and the two gates into the verifies' rows and the
+// prompts', and mergedCopies the index_copy_ ones that bring the outputs of both back together.
+const partedCopies, mergedCopies = 3, 1
+
+// fusedVerify is vLLM's core under speculation (_forward_core with spec_sequence_masks, qwen_gdn_linear_attn.py:2257-2700
+// @3b3ffc97): the convolution's update over each verify's rows and their fused walk (csrc/gdn/fused_gdn_decode_kernel.cu),
+// and a prompt's rows as without speculation.
+// The walk beside a prompt is a Triton kernel of the same work (fused_sigmoid_gating_delta_rule_update).
+func fusedVerify(o *forward.Lowerer, l *plan.LoweredLayer, g geometry, c, w, hk, hv int64, gr uint32, dst []op.Problem) ([]op.Problem, error) {
+	at, err := row(o, Aten)
+	if err != nil {
+		return dst, err
+	}
+	both := g.Vn > 0 && g.Bp > 0
+	parts := [2]int64{g.Vn * g.Vw, g.Pp}
+	if both {
+		for _, n := range parts {
+			for _, wide := range [partedCopies]int64{c, hv, hv} {
+				dst = append(dst, copyEW(at, n*wide, n*wide*bf16, n*wide*bf16, gr))
+			}
+		}
+	}
+	if g.Vn > 0 {
+		dst = append(dst, tagged(o.Row(l), dispatch.ProblemScan, mgdn.KernelSpecVerify,
+			motif.Shape{M: g.Vn, N: g.Vw, K: c, Batch: hk, Groups: hv, Wide: [3]int64{w, mgdn.KeepStates}, In: l.Shape.Dtype, Flags: gr}))
+	}
+	if g.Bp > 0 {
+		if dst, err = prefill(o, l, g, c, w, hk, hv, gr, dst); err != nil {
+			return dst, err
+		}
+	}
+	if both {
+		for _, n := range parts {
+			for range mergedCopies {
+				dst = append(dst, copyEW(at, n*hv*headDim, n*hv*headDim*bf16, n*hv*headDim*bf16, gr))
+			}
+		}
+	}
+	return dst, nil
 }
 
 // tritonPrefill is GDNAttnBackend.forward_extend with the Triton dispatcher (SGLang python/sglang/srt/layers/attention/
@@ -333,7 +388,7 @@ func host(o *forward.Lowerer, l *plan.LoweredLayer, dst []op.Problem) ([]op.Prob
 
 // key: everything core reads of a step (geometryOf) and the padded tokens.
 func key(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
-	g := geometryOf(l, s)
+	g := geometryOf(o, l, s)
 	return op.ContextKey{g.Bd, g.Bp, g.Pp, g.Sqp, g.Vn, g.Vw}, true
 }
 

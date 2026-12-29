@@ -260,8 +260,35 @@ const (
 	SelectVarlen = 2
 )
 
-// ReusedSelection is a pooledIndex entry's Shape.Window where a drafter's passes after its first read the first one's selection.
-const ReusedSelection = 1
+// SelectPages, a selectedAttention entry's Shape.Window: the paged rows' kernel reads the selected tokens from the cache's own
+// pages and applies the output gate, its rows split over their tokens, and no launch gathers them (vLLM's Qwen Sparse
+// Attention). SelectPagesGrouped: as it, with a prefill's rows attended in groups of eight over the union of their pools
+// (FlashInfer's q-token block-sparse kernel, compute capability 10).
+const (
+	SelectPages        = 3
+	SelectPagesGrouped = 4
+)
+
+// Bits of a pooledIndex entry's Shape.Window.
+const (
+	// ReusedSelection: a drafter's passes after its first read the first one's selection.
+	ReusedSelection = 1
+	// ScoresPages: one launch prepares every row's query, key and pools, and the scores of a request's rows read the pages
+	// its block table names, one program for every few columns the table can hold (vLLM's Qwen Sparse Attention).
+	ScoresPages = 2
+	// SampledTopK: FlashInfer's top-k under a threshold it samples from the row (gvr_2, compute capability 10).
+	SampledTopK = 4
+)
+
+// Bits of a rowGEMM entry's Shape.Window, above the pipeline's stages.
+const (
+	// ClusterSums: the programs of a split are one cluster, which adds their partial sums in its shared memory.
+	ClusterSums = 1 << 8
+	// PairedCTAs: two programs run a tile together, each loading its own rows of the step and half the weight's.
+	PairedCTAs = 1 << 9
+	// RowGEMMStages masks the stages.
+	RowGEMMStages = 1<<8 - 1
+)
 
 // TokenRows is the Shape.KVHeads of a sparse indexer, sparse attention or sparse metadata entry whose rows are the step's
 // new tokens, whichever request brings them.
@@ -291,6 +318,10 @@ const (
 	// delta attention its inputs, Gated DeltaNet its updates, whatever the verify backend (gdn_backend.py:1580@c4af57ff).
 	VerifyRecordsInputs  = 32
 	VerifyRecordsUpdates = 64
+	// FusedVerify: vLLM's core under speculation. Every request that decodes is a verify, whose walk writes the state after each
+	// row and ends in the output norm where the step has no prompt tokens; beside a prompt the rows are parted first, and
+	// merged after, and the norm is a launch of its own.
+	FusedVerify = 128
 )
 
 // Commit entries of a hybrid model's verify.

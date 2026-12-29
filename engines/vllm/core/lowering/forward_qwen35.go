@@ -93,6 +93,8 @@ type qwen35 struct {
 	// block is the mamba block size under prefix caching (0: off).
 	block int
 	n     int // the stack's layers
+	// verifies: the pool speculates, and the core walks a verify's rows in the kernel that ends in the output norm.
+	verifies bool
 }
 
 // qwen35Layer is the layerFunc for Qwen3.5 (forward.go): it reads the graph's quantization and the
@@ -245,7 +247,11 @@ func (q *qwen35) gdn(i int, kind *model.LayerKind, rec *model.Node) (plan.HostCo
 	if q.captures {
 		f.lane(1, qwen35BAStreamMax) // the aux stream runs only under capture (QGDN:1614-1615)
 	}
-	f.entry(i, plan.RoleGDNCore, rowTritonRecur, plan.PrimitiveShape{Heads: hv, KVHeads: hk, HeadDim: d, N: (2*hk + hv) * d, K: rec.ConvKernel, Window: q.block}, false, false)
+	core := plan.PrimitiveShape{Heads: hv, KVHeads: hk, HeadDim: d, N: (2*hk + hv) * d, K: rec.ConvKernel, Window: q.block}
+	if q.verifies {
+		core.M = shapeflag.FusedVerify
+	}
+	f.entry(i, plan.RoleGDNCore, rowTritonRecur, core, false, false)
 	f.join()
 	if l := f.last(); l != nil {
 		l.EagerHost = &[]plan.HostTerm{{Count: qwen35CoreHost}}
@@ -253,6 +259,9 @@ func (q *qwen35) gdn(i int, kind *model.LayerKind, rec *model.Node) (plan.HostCo
 	// fused_gdn_gated_rms_norm: the core output (fp32 accumulate) and z read, bf16 written; 8 CUDA-core
 	// and 0.1 SFU operations per element (round 3's gated_norm).
 	f.entry(i, plan.RoleGDNStream, rowTritonRecur, plan.PrimitiveShape{N: hv * d, K: hv * d * 4, M: hv * d * 2, Heads: 8, KVHeads: 1}, false, false)
+	if l := f.last(); l != nil && q.verifies {
+		l.When.Prompt = true
+	}
 	r, s = q.linear(f.H, out.K/tp, out.WeightDType)
 	f.entry(i, plan.RoleLinear, r, s, false, false)
 	host := qwen35GDNMixerHost

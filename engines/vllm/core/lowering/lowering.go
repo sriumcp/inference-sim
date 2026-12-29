@@ -198,7 +198,7 @@ func Lower(in Input) (low *plan.Lowered, err error) {
 				if b := in.Settings.All2AllBackend; b != "" && b != "allgather_reducescatter" {
 					return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s lowers the allgather_reducescatter dispatch, not all2all_backend %q", g.Global.Architecture, b)
 				}
-			case g.Global.Architecture != "Qwen3_5MoeForConditionalGeneration":
+			case g.Global.Architecture != "Qwen3_5MoeForConditionalGeneration" && g.Global.Architecture != qwen4ExpArchitecture:
 				return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s is not lowered under expert parallelism (FlashInfer CUTLASS experts)", g.Global.Architecture)
 			case c.pool.Parallel.DP > 1:
 				// data parallelism with expert parallelism dispatches through an all-to-all
@@ -206,7 +206,7 @@ func Lower(in Input) (low *plan.Lowered, err error) {
 				return nil, fmt.Errorf("layer 6 (engine lowering): the layered forward of %s is not lowered for expert parallelism across %d data-parallel ranks (all-to-all dispatch)", g.Global.Architecture, c.pool.Parallel.DP)
 			}
 		}
-		if err := lowerForward(&low.Plan, g, in.Settings, c.pool.Parallel.TP, c.pool.Parallel.PP, ep, blisvllm.ArchOf(major, minor), sp, draftGraph); err != nil {
+		if err := lowerForward(&low.Plan, g, in.Settings, c.pool.Parallel.TP, c.pool.Parallel.PP, ep, blisvllm.ArchOf(major, minor), in.Chip.SMCount, sp, draftGraph); err != nil {
 			return nil, err
 		}
 	}

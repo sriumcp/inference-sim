@@ -29,6 +29,14 @@ var rows = map[[2]string]bool{
 	{"vllm-csrc", "triton.elementwise[jit]"}: true, {"pytorch", "aten"}: true,
 }
 
+// loops are the rows where the family's tile loops and FlashInfer's sampled top-k run beside other kernels, whose problems may
+// set the tag's bits: only those two tags, and a streaming problem's, are read there. A window that spells one is 53248 to 53759 tokens long, which no
+// lowered model's is.
+var loops = map[[2]string]bool{
+	{"vllm-csrc", "cute_dsl.linear[jit]"}: true, {"vllm-csrc", "triton.gemm[jit]"}: true, {"vllm-csrc", "triton.attention[jit]"}: true,
+	{"flashinfer", "BatchPrefillWithPagedKVCacheWrapper[fa2]"}: true,
+}
+
 // Choose is the tagged kernel on one of the family's rows; else Next's choice. The tag is read
 // only on the family's own rows: elsewhere bits 24-31 of Shape.Flags are another rule's (an
 // attention problem's window, motifs.WindowShift, reaches them at a window of 256 or more, as
@@ -40,17 +48,21 @@ func (c Chooser) Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelCho
 // ForRow is Next's chooser for a row that is not the family's (dispatch.RowChooser).
 func (c Chooser) ForRow(row *facts.Row) dispatch.Chooser {
 	next := dispatch.ForRow(c.Next, row)
-	if !rows[[2]string{row.Library, row.Variant}] {
+	name := [2]string{row.Library, row.Variant}
+	if !rows[name] && !loops[name] {
 		return next
 	}
-	return tagged{next}
+	return tagged{next, loops[name]}
 }
 
-// tagged is the family's chooser on one of its rows.
-type tagged struct{ next dispatch.Chooser }
+// tagged is the family's chooser on one of its rows, for the tags of loops alone where narrow.
+type tagged struct {
+	next   dispatch.Chooser
+	narrow bool
+}
 
 func (c tagged) Choose(q *dispatch.Query, env dispatch.Env) (dispatch.KernelChoice, error) {
-	if k, ok := mcsa.KernelOf(q.Desc.Shape.Flags); ok {
+	if k, ok := mcsa.KernelOf(q.Desc.Shape.Flags); ok && (!c.narrow || k == mcsa.KernelTileLoop || k == mcsa.KernelTopKSampled || q.Desc.Kind == dispatch.ProblemElementwise) {
 		return dispatch.NewKernelChoice(facts.Instance{Kernel: k}), nil
 	}
 	return c.next.Choose(q, env)

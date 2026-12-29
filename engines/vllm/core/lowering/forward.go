@@ -73,7 +73,7 @@ var (
 var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowTRTLLMMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
 	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
 	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowTileLang, rowDeepGEMM, rowFlashMLA, rowAttnAux, rowHumming, rowFICutlassMoE,
-	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA, rowTRTAttn, rowFA4Cute, rowMarlinLinear, rowDeepGEMMMoE, rowRMSNorm, rowLamportGather, rowLamportScatter}
+	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA, rowTRTAttn, rowFA4Cute, rowMarlinLinear, rowDeepGEMMMoE, rowRMSNorm, rowLamportGather, rowLamportScatter, rowTritonAttn, rowTritonGEMM}
 
 // Host-action counts of the serve loop at 3b3ffc97, each one framework action (t_pyop), as the pin
 // recipe counts them (step/recipes/vllm-0.35.0.py:1160 HOST_COUNTS; step/shared.py:309
@@ -137,8 +137,9 @@ func admissionWork(build engineconfig.Runs) plan.AdmissionCounts {
 
 // lowerForward states the forward of a pool that selects the layered core. An architecture it
 // does not lower yet leaves Forward empty, and the layered core refuses the pool naming Layer 6.
-func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp, ep int, arch string, sp *SamplerPath, draft *model.Graph) error {
+func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, tp, pp, ep int, arch string, sms int, sp *SamplerPath, draft *model.Graph) error {
 	var layer layerFunc
+	var qwen4 *qwen4Exp
 	pieces := 0 // the piecewise graph's pieces; 0: one per layer plus one (attention split ops)
 	switch g.Global.Architecture {
 	case "GptOssForCausalLM":
@@ -174,6 +175,13 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 			return err
 		}
 		pieces = len(g.Stack.Expand()) + 1 // one eager break per layer (forward_qwen35.go)
+	case qwen4ExpArchitecture:
+		var err error
+		if qwen4, err = newQwen4Exp(p, g, arch, sms, tp, ep, &eng); err != nil {
+			return err
+		}
+		layer = qwen4.layer
+		pieces = len(g.Stack.Expand()) + 1 + ngramBreaks
 	default:
 		return nil
 	}
@@ -287,6 +295,9 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		context, drafter := func() error { return eagle3Context(f, p, draft, last) }, func() error { return eagle3Drafter(f, draft) }
 		if g.Global.Architecture == "DeepseekV4ForCausalLM" && draft == nil {
 			context, drafter = func() error { return dsv4DraftContext(f, p, g) }, func() error { return dsv4Drafter(f, p, g) }
+		}
+		if qwen4 != nil {
+			context, drafter = func() error { return qwen4ExpDraftContext(f, p, g) }, func() error { return qwen4.drafter(g) }
 		}
 		if g.Global.Architecture == "GlmMoeDsaForCausalLM" && draft == nil {
 			context, drafter = func() error { return glmDraftContext(f, p, g) }, func() error { return glmDrafter(f, g) }

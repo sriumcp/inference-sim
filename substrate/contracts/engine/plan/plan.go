@@ -472,8 +472,8 @@ func (l *LoweredLayer) EagerHostTerms() []HostTerm {
 // LaterPasses the others (neither: every pass).
 type StepWhen struct {
 	Prompt, NoPrompt       bool
-	FirstPass, LaterPasses bool // beside the other two, where they take no room: a plan holds thousands of entries
 	MinTokens, MaxTokens   int
+	FirstPass, LaterPasses bool
 }
 
 // Valid reports whether some step runs the entry.

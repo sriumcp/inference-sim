@@ -115,14 +115,20 @@ func TestGatheringApartTakesMoreLaunches(t *testing.T) {
 // WHEN two of them have the same key (the shared step tables then price one for both)
 // THEN they lower to the same launches; and a verify stated by totals has the key and the launches of the same one listed.
 func TestStepsOfOneKeyLowerAlike(t *testing.T) {
-	r := rand.New(rand.NewSource(8))
 	o, index, attention := pooled(t, shapeflag.SelectFused, shapeflag.ReusedSelection, plan.DtypeBF16, plan.DtypeFP8)
+	oneKey(t, o, index, attention)
+}
+
+// oneKey holds the entries of o to TestStepsOfOneKeyLowerAlike.
+func oneKey(t *testing.T, o *forward.Lowerer, entries ...*plan.LoweredLayer) {
+	t.Helper()
+	r := rand.New(rand.NewSource(8))
 	type seen struct {
 		s  *op.Shape
 		ps []op.Problem
 	}
 	shared := 0
-	for _, l := range []*plan.LoweredLayer{index, attention} {
+	for _, l := range entries {
 		by := map[op.ContextKey]seen{}
 		for range 4000 {
 			// few distinct lengths, in either order, so that keys meet

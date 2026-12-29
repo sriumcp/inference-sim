@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	mcsa "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
@@ -18,12 +19,14 @@ const (
 	// device-wide waits: the partial sums of the first, their reduction, and the end of the second.
 	persistentPhases, persistentTrips = 2, 3
 	gemmProducts                      = 1
+	pairCTAs                          = 2
 )
 
 // rowGEMM (RoleRowGEMM): a bf16 product of the step's few rows by a weight of N x K, whose CTAs tile the weight. Shape: Heads
 // the weight's rows of a tile, KVHeads the step's rows of a tile, HeadDim the depth of a loop step, Experts the parts K is
 // split into, whose partial sums a second launch adds (0: one persistent CTA an SM shares out every tile of both products of the mix, N and K
-// then stating the two weights as one), Window the pipeline's stages, M a CTA's threads.
+// then stating the two weights as one), Window the pipeline's stages with ClusterSums (the splits' sums meet in their cluster, and
+// no second launch adds them) and PairedCTAs, M a CTA's threads.
 func rowGEMM(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	s := &l.Shape
 	n, k, wide, rows, depth, splits := int64(s.N), int64(s.K), int64(s.Heads), int64(s.KVHeads), int64(s.HeadDim), int64(s.Experts)
@@ -33,9 +36,13 @@ func rowGEMM(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Pr
 	t := max(o.Padded(c), 1)
 	g := forward.GraphFlag(l, c.Launch)
 	tiles := cdiv(n, wide) * cdiv(t, rows)
-	loop := mcsa.TileLoop{Rows: wide, Cols: rows, Depth: depth, Products: gemmProducts, Threads: int64(s.M), Stages: int64(s.Window),
-		StepBytes: (wide + rows) * depth * bf16, Bytes: (n*k + t*k + t*n) * bf16, Dtype: plan.DtypeBF16, Flags: g}
-	partial := splits > 1
+	loaded := wide
+	if s.Window&shapeflag.PairedCTAs != 0 {
+		loaded, tiles = cdiv(wide, pairCTAs), tiles*pairCTAs
+	}
+	loop := mcsa.TileLoop{Rows: wide, Cols: rows, Depth: depth, Products: gemmProducts, Threads: int64(s.M), Stages: int64(s.Window & shapeflag.RowGEMMStages),
+		StepBytes: (loaded + rows) * depth * bf16, Bytes: (n*k + t*k + t*n) * bf16, Dtype: plan.DtypeBF16, Flags: g}
+	partial := splits > 1 && s.Window&shapeflag.ClusterSums == 0
 	if partial {
 		loop.Bytes += (splits*fp32 - bf16) * t * n
 	}

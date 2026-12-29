@@ -71,12 +71,19 @@ func (g *Spans) addTotals(k int64, v *kernel.DecodeTotals, w int64) {
 }
 
 // SpansOf is the step's Spans at top-k k.
-func SpansOf(s *op.Shape, k int64) Spans {
+func SpansOf(s *op.Shape, k int64) Spans { return spansPast(s, k, 0) }
+
+// spansPast is SpansOf over the requests that are no decode of at most width new tokens on a computed context (geometryAt).
+func spansPast(s *op.Shape, k, width int64) Spans {
 	var g Spans
 	for _, r := range s.Prefill {
-		g.add(k, int64(r.Computed), int64(r.Scheduled), 1)
+		if int64(r.Scheduled) > width || r.Computed == 0 {
+			g.add(k, int64(r.Computed), int64(r.Scheduled), 1)
+		}
 	}
-	g.addTotals(k, &s.Verifies, int64(s.Verifies.RowWidth()))
+	if w := int64(s.Verifies.RowWidth()); w > width {
+		g.addTotals(k, &s.Verifies, w)
+	}
 	return g
 }
 

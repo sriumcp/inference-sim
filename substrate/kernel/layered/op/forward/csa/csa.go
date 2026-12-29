@@ -102,7 +102,10 @@ func GeometryOf(s *op.Shape) Geometry { return geometryAt(s, queryWidth) }
 // than the draft length as a decode (sparse_swa.py, sparse_attn_indexer.py and flashmla_sparse.py, reorder_batch_to_split_
 // decodes_and_prefills with decode_threshold 1 + num_speculative_tokens), and FlashMLA's sparse decode takes each of its
 // tokens as a query row of its own (flashmla_sparse.py _forward_decode: q.unsqueeze(1)).
-func geometryFor(o *forward.Lowerer, s *op.Shape) Geometry {
+func geometryFor(o *forward.Lowerer, s *op.Shape) Geometry { return GeometryFor(o, s) }
+
+// GeometryFor is geometryFor, for the other families' operators.
+func GeometryFor(o *forward.Lowerer, s *op.Shape) Geometry {
 	return geometryAt(s, queryWidth+int64(max(o.Plan.Drafts.Chain, 0)))
 }
 

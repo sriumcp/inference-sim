@@ -648,6 +648,7 @@ const (
 	tagBlockSparse = 0xe0
 	tagBlockTriton = 0xe8
 	tagTileLoop    = 0xd0
+	tagTopKSampled = 0xd1
 )
 
 // Tag is the Shape.Flags bits naming kernel k (one of the family's, or motifs.KernelStream).
@@ -661,6 +662,8 @@ func Tag(k facts.KernelID) uint32 {
 		return tagTileLang << TagShift
 	case KernelTileLoop:
 		return tagTileLoop << TagShift
+	case KernelTopKSampled:
+		return tagTopKSampled << TagShift
 	}
 	if k >= KernelBlockScoreDecode && k <= KernelBlockAttend {
 		return uint32(tagBlockSparse+k-KernelBlockScoreDecode) << TagShift
@@ -688,6 +691,8 @@ func KernelOf(flags uint32) (facts.KernelID, bool) {
 		return KernelTileLangSparse, true
 	case t == tagTileLoop:
 		return KernelTileLoop, true
+	case t == tagTopKSampled:
+		return KernelTopKSampled, true
 	case t >= tagBlockSparse && t <= uint32(tagBlockSparse+KernelBlockAttend-KernelBlockScoreDecode):
 		return KernelBlockScoreDecode + facts.KernelID(t-tagBlockSparse), true
 	case t >= tagBlockTriton && t <= uint32(tagBlockTriton+KernelTritonTopKMerge-KernelTritonAttend):
