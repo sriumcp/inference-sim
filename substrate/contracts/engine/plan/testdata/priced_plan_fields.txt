@@ -79,6 +79,7 @@ EngramPlacement.Shards # kernel: TestEachResolvedPlanSettingMovesAPrice
 GraphPolicy.CodeID # kernel: TestTheEnginePathCodeIDDecidesWhichHostCoefficientPrices
 GraphPolicy.Buckets # kernel: TestEachResolvedPlanSettingMovesAPrice
 GraphPolicy.Ceiling # kernel: TestEachResolvedPlanSettingMovesAPrice
+GraphPolicy.DrafterCeiling # forward: TestALaterDraftPassReplaysItsOwnGraph
 GraphPolicy.Decode # kernel: TestEachResolvedPlanSettingMovesAPrice
 GraphPolicy.Other # kernel: TestEachResolvedPlanSettingMovesAPrice
 MoEPlan.Dispatch # kernel: TestEachResolvedPlanSettingMovesAPrice

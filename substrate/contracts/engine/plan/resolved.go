@@ -440,6 +440,7 @@ func (p PoolPlan) ValidateResolved() error {
 	word("Graphs.Decode", string(p.Graphs.Decode), p.Graphs.Decode.Valid())
 	word("Graphs.Other", string(p.Graphs.Other), p.Graphs.Other.Valid())
 	negative("Graphs.Ceiling", int64(p.Graphs.Ceiling))
+	negative("Graphs.DrafterCeiling", int64(p.Graphs.DrafterCeiling))
 	for field, id := range map[string]string{"Host.CodeID": p.Host.CodeID, "Graphs.CodeID": p.Graphs.CodeID} {
 		if id != "" && !validCodeID(id) {
 			bad = append(bad, fmt.Sprintf("%s %q is not a lower-case hexadecimal digest of at least 12 digits", field, id))

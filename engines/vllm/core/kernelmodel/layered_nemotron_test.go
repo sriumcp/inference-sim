@@ -208,3 +208,23 @@ func TestLayeredNemotronHRefusesWhatItDoesNotLower(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN Nemotron-3-Super on eight H200s, verifying five drafted tokens a request, where vLLM's largest graph holds 512 tokens
+// WHEN a step passes from 85 requests (510 tokens) to 88 (528)
+// THEN it leaves the graphs and waits for the host to launch every kernel, far beyond the rows' own cost.
+func TestVerifyBeyondTheLargestGraphRunsOnTheHost(t *testing.T) {
+	m := openEP(t, nemotron(", speculative_config: {method: mtp, num_speculative_tokens: 5}"))
+	step := func(n int) float64 {
+		b := kernel.Batch{DecodeThreshold: 1}
+		for range n {
+			b.Reqs = append(b.Reqs, kernel.ReqShape{Scheduled: 6, Computed: 8700, PromptLen: 8192})
+		}
+		return m.Kernel().StepTime(b).Overlap.Seconds()
+	}
+	if in, out := step(85), step(88); out < 2*in {
+		t.Errorf("85 requests take %.1f ms, 88 take %.1f; want the second at least twice the first", 1e3*in, 1e3*out)
+	}
+	if in, less := step(85), step(80); in > 1.15*less {
+		t.Errorf("85 requests take %.1f ms, 80 take %.1f; want both in graphs", 1e3*in, 1e3*less)
+	}
+}

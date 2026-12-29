@@ -49,6 +49,9 @@ type DefaultCapture struct {
 	// Max is the largest, the engine's max_cudagraph_capture_size; zero when nothing is
 	// captured.
 	Max int
+	// TargetMax is the largest token count a graph of the target model covers: Max counts the drafter's one-token
+	// decode graphs too, which no step of the target can take (cudagraph_utils.py CudaGraphManager.dispatch).
+	TargetMax int
 	// LegacyMax is the shared-ladder ceiling, min(max_num_seqs * decode_query_len * 2,
 	// platform legacy maximum, max_num_batched_tokens), the first stage computes.
 	LegacyMax int
@@ -203,17 +206,21 @@ func DefaultCUDAGraphCapture(in DefaultCaptureInput) DefaultCapture {
 	for _, s := range decodeCaptureTokens(decode, q, seqs, decodeMaxTokens) {
 		tokens[s] = true
 	}
-	if in.DraftDecode && len(decode) > 0 {
-		for _, s := range decodeCaptureTokens(DecodeCUDAGraphCaptureGrid(seqs), 1, seqs, decodeMaxTokens) {
-			tokens[s] = true
-		}
-	}
 	if in.MixedGraphs {
 		for _, s := range prefill {
 			tokens[s] = true
 		}
 	}
-	out := DefaultCapture{Sizes: sortedSizes(tokens), LegacyMax: m, PrefillSizes: prefill, DecodeRequestSizes: decode}
+	targetMax := 0
+	for s := range tokens {
+		targetMax = max(targetMax, s)
+	}
+	if in.DraftDecode && len(decode) > 0 {
+		for _, s := range decodeCaptureTokens(DecodeCUDAGraphCaptureGrid(seqs), 1, seqs, decodeMaxTokens) {
+			tokens[s] = true
+		}
+	}
+	out := DefaultCapture{Sizes: sortedSizes(tokens), TargetMax: targetMax, LegacyMax: m, PrefillSizes: prefill, DecodeRequestSizes: decode}
 	if n := len(out.Sizes); n > 0 {
 		out.Max = out.Sizes[n-1]
 	}

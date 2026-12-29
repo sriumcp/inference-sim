@@ -656,6 +656,9 @@ type GraphPolicy struct {
 	// Ceiling is the largest token count a captured graph covers; a step above it launches
 	// eagerly. 0 is none.
 	Ceiling units.Tokens
+	// DrafterCeiling is the largest token count a graph of the drafter's own passes covers, where that is more than
+	// Ceiling; 0 is Ceiling.
+	DrafterCeiling units.Tokens
 	// CodeID identifies the engine's graph-capture and launch code that the launch costs depend on
 	// (engines/*/code_paths.json): the key of the host_launch_* and host_replay_graph_* coefficients.
 	// Empty means the engine states none, and then only an unkeyed coefficient prices a launch.

@@ -52,7 +52,7 @@ func TestALaterDraftPassReplaysItsOwnGraph(t *testing.T) {
 		drafts := chain3
 		drafts.LaterPassesCaptured = captured
 		o := draftLowerer(t, drafts)
-		o.Plan.Graphs.Ceiling = 32
+		o.Plan.Graphs.Ceiling, o.Plan.Graphs.DrafterCeiling = 16, 32 // the drafter's graphs hold more requests than the target's hold tokens
 		l := &plan.LoweredLayer{Role: "test_launch", KernelImpl: o.Plan.Forward[0].KernelImpl}
 		for _, step := range []plan.Launch{plan.LaunchEager, plan.LaunchPiecewise, plan.LaunchGraph} {
 			for _, n := range []int{1, 32, 33} {

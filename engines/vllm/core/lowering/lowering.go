@@ -764,7 +764,10 @@ func lower(in Input, eng vllmsettings.Settings, g *model.Graph, sp *model.Specul
 				DraftDecode: spec >= 2 && (method == "eagle" || method == "eagle3" || method == "draft_model" ||
 					(method == "mtp" && (sp == nil || min(sp.NumSpec, spec) <= 1))),
 			})
-			p.Graphs.Ceiling = units.Tokens(dc.Max)
+			p.Graphs.Ceiling = units.Tokens(dc.TargetMax)
+			if dc.Max > dc.TargetMax {
+				p.Graphs.DrafterCeiling = units.Tokens(dc.Max)
+			}
 			p.Graphs.Buckets = dc.Sizes
 			platform := "the interface default: one shared token ladder up to " + strconv.Itoa(dc.LegacyMax)
 			if sm100 {

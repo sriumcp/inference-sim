@@ -475,7 +475,7 @@ func (o *Lowerer) Counts(l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) (
 
 // replays is whether c is a drafter's pass that replays a graph where the step does not (plan.DraftPolicy.LaterPassesCaptured).
 func (o *Lowerer) replays(c *op.Counts) bool {
-	return c.Pass > 1 && o.Plan.Drafts.LaterPassesCaptured && c.Launch != plan.LaunchGraph && c.DraftRequests <= int(o.Plan.Graphs.Ceiling)
+	return c.Pass > 1 && o.Plan.Drafts.LaterPassesCaptured && c.Launch != plan.LaunchGraph && c.DraftRequests <= int(max(o.Plan.Graphs.Ceiling, o.Plan.Graphs.DrafterCeiling))
 }
 
 // sampledRoles are the roles whose rows are the step's sampled rows (op.Counts.SampledRows).

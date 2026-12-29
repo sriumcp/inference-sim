@@ -10,6 +10,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/inference-sim/inference-sim/engines/vllm/core/rulepack/pack"
 	"github.com/inference-sim/inference-sim/engines/vllm/core/rulepack/v0_35"
 	"github.com/inference-sim/inference-sim/engines/vllm/internal/testgz"
 	"github.com/inference-sim/inference-sim/substrate/contracts/enginefacts"
@@ -175,5 +176,24 @@ func TestCUDAGraphCaptureSizesAreVLLMs(t *testing.T) {
 	}
 	if stated < 12 {
 		t.Errorf("only %d stated cases checked", stated)
+	}
+}
+
+// GIVEN a server that verifies five drafted tokens a request and captures one-token graphs for its drafter
+// WHEN the default capture is resolved
+// THEN the target's largest graph is the platform's, 512 tokens (85 verifies) on Hopper and 8,192 on Blackwell, whatever the
+// drafter's graphs cover; without a drafter the two are the same.
+func TestDefaultCaptureKeepsDrafterGraphsApart(t *testing.T) {
+	in := pack.DefaultCaptureInput{MaxNumSeqs: 1024, MaxNumBatchedTokens: 8192, DecodeQueryLen: 6, MixedGraphs: true, DraftDecode: true}
+	if c := pack.DefaultCUDAGraphCapture(in); c.TargetMax != 512 || c.Max != 1024 {
+		t.Errorf("Hopper: target %d, recorded %d; want 512 and 1024", c.TargetMax, c.Max)
+	}
+	in.Family100 = true
+	if c := pack.DefaultCUDAGraphCapture(in); c.TargetMax != 8192 || c.Max != 8192 {
+		t.Errorf("Blackwell: target %d, recorded %d; want 8192 for both", c.TargetMax, c.Max)
+	}
+	in.Family100, in.DraftDecode, in.DecodeQueryLen = false, false, 1
+	if c := pack.DefaultCUDAGraphCapture(in); c.TargetMax != c.Max || c.Max != 512 {
+		t.Errorf("no drafter: target %d, recorded %d; want 512 for both", c.TargetMax, c.Max)
 	}
 }
