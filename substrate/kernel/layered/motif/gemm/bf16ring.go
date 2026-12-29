@@ -13,7 +13,7 @@ import (
 // computes Tile[0] outputs by Tile[1] tokens. Its loader warps copy the operands into a ring of Split shared-memory stages, each
 // Tile[2] elements of the depth, and its four compute warps each take a quarter of a stage on mma.sync and add their sums at
 // the end.
-const KernelBF16Ring facts.KernelID = 197
+const KernelBF16Ring facts.KernelID = 242
 
 const (
 	ringWarps  = 4 // compute warps

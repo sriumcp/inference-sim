@@ -47,7 +47,7 @@ func DeepGEMMMasked(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Ke
 
 // KernelDeepGEMMContiguous is DeepGEMM's grouped GEMM over a contiguous layout on compute capability 10
 // (gemm.DeepGEMMContiguous), as vLLM's DeepGemmExperts call it inside a CUDA graph.
-const KernelDeepGEMMContiguous facts.KernelID = 190
+const KernelDeepGEMMContiguous facts.KernelID = 243
 
 // contiguousAlign is the rows an expert's are padded to (get_mk_alignment_for_contiguous_layout).
 const contiguousAlign = 128
