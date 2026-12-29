@@ -38,7 +38,7 @@ func TestMiniMaxAttentionRunsXQAWhereFlashInferSelectsIt(t *testing.T) {
 		{vllmsettings.Settings{}, "sm_90a", 1, 128, false},
 	} {
 		f := &forwardBuilder{eng: c.eng, arch: c.arch, kvBytes: c.bytes}
-		r, cache, dt, err := f.minimaxAttention(c.d)
+		r, cache, dt, err := f.cachedAttention(c.d)
 		if err != nil {
 			t.Fatalf("%+v: %v", c, err)
 		}

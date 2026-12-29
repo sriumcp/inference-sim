@@ -283,7 +283,7 @@ func (q *qwen35) attention(i int, kind *model.LayerKind, att *model.Node) (plan.
 	w := (2*hq + hk) * d
 	f.entry(i, plan.RoleGDNStream, rowTritonEW, plan.PrimitiveShape{N: w, K: w*2 + d*4, M: w * 2, Heads: 8, KVHeads: 1}, false, false)
 	// FlashAttention 3 over a bf16 cache on compute capability 9, FlashInfer's TRT-LLM kernels on 10 over an fp8 one.
-	row, cache, dtype, err := f.minimaxAttention(d)
+	row, cache, dtype, err := f.cachedAttention(d)
 	if err != nil {
 		return plan.HostCount{}, err
 	}

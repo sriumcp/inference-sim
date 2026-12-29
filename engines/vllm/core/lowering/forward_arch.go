@@ -183,8 +183,12 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	}
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: (hq + 2*hk) * d, K: H, Format: bf16Format}, false, false)
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
-	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: bf16Format}, false, false)
-	entry(i, plan.RoleAttention, f.defaultAttention(), plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: plan.DtypeBF16}, false, false)
+	attention, cache, cacheDtype, err := f.cachedAttention(d)
+	if err != nil {
+		return err
+	}
+	entry(i, plan.RoleKVWrite, rowKVWrite, plan.PrimitiveShape{KVHeads: hk, HeadDim: d, Format: cache}, false, false)
+	entry(i, plan.RoleAttention, attention, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d, Window: att.Window, Dtype: cacheDtype}, false, false)
 	entry(i, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H, K: hq * d, Format: bf16Format}, false, false)
 	f.allReduceNorm(i, H)
 	entry(i, plan.RoleRouter, rowCublas, plan.PrimitiveShape{N: router.N, K: H, Format: bf16Format}, false, false)
@@ -319,7 +323,7 @@ func minimaxM2Layer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 	// Partial rotary: the model's rotary_dim (64, config.json) is not in the catalog graph, so the
 	// rotary prices the full head dim (a graph gap: round 3 reads rotary_dim from config.json).
 	entry(i, plan.RoleRotary, rowInductor, plan.PrimitiveShape{Heads: hq, KVHeads: hk, HeadDim: d}, false, false)
-	attRow, cache, cacheDtype, err := f.minimaxAttention(d)
+	attRow, cache, cacheDtype, err := f.cachedAttention(d)
 	if err != nil {
 		return err
 	}
@@ -497,8 +501,8 @@ func (f *forwardBuilder) fp8BlockLinearRow(n, k int) (forwardRow, error) {
 	return r, nil
 }
 
-// minimaxAttention is MiniMax-M2's attention row and the cache format and type its KV write and attention
-// read. With attention_backend FLASHINFER on sm_90a and an fp8 cache, the decode rows run XQA
+// cachedAttention is the attention row of a layer whose cache holds keys and values as they are, and the cache format and type
+// its KV write and attention read. With attention_backend FLASHINFER on sm_90a and an fp8 cache, the decode rows run XQA
 // (flashinfer.py:1197-1248: can_use_trtllm_attention holds on SM90 for decode, vllm/utils/flashinfer.py:
 // 884-931, unless attention_config.use_trtllm_attention is false; head dims 16-256 in steps of 16, :946-947;
 // DCP, which reverts it (:1235-1246), is not in this forward's layouts; FlashInfer's cubins assumed present) on mha_sm90 (flashinfer/xqa.py:385-392@f0f9df2b), and the KV
@@ -506,7 +510,7 @@ func (f *forwardBuilder) fp8BlockLinearRow(n, k int) (forwardRow, error) {
 // FlashInfer's native fp8 prefill, priced by the XQA rule's stand-in (engines/vllm/kernels/xqa). Any other
 // backend, cache or device keeps FA3 over a bf16 cache, as before: FA3 is the backend vLLM selects for this
 // layer by default on SM90, and the bf16-cache and non-XQA FlashInfer kernels are not lowered.
-func (f *forwardBuilder) minimaxAttention(d int) (forwardRow, units.QuantFormat, plan.Dtype, error) {
+func (f *forwardBuilder) cachedAttention(d int) (forwardRow, units.QuantFormat, plan.Dtype, error) {
 	b, err := parseAttentionBackend(f.eng.AttentionBackend)
 	if err != nil {
 		return forwardRow{}, units.QuantFormat{}, "", err

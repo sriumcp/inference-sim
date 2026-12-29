@@ -36,7 +36,7 @@ var (
 	rowInductor = forwardRow{plan.PrimElementwise, "pytorch", "inductor[triton-jit]"}
 	rowKVWrite  = forwardRow{plan.PrimElementwise, "vllm-csrc", "_C.reshape_and_cache_flash"}
 	rowFA3      = forwardRow{plan.PrimAttentionDecode, "vllm-flash-attn", "_vllm_fa3_C.fwd"}
-	// rowXQA is the FlashInfer backend's SM90 decode (forward_arch.go minimaxAttention).
+	// rowXQA is the FlashInfer backend's SM90 decode (forward_arch.go cachedAttention).
 	// rowTRTAttn is the FlashInfer backend on compute capability 10 (engines/vllm/kernels/trtattn).
 	rowTRTAttn = forwardRow{plan.PrimAttentionDecode, "flashinfer", "BatchPrefillWithPagedKVCacheWrapper[fa2]"}
 	// rowFA4Cute is FlashAttention 4, the latent prefill on compute capability 10 (forward_kimi.go).
