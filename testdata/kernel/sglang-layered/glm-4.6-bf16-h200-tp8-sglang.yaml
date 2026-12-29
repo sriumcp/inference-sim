@@ -1,0 +1,17 @@
+# GLM-4.6 (bf16) on eight H200 at tp 8 on SGLang, priced by the layered core (EXPERIMENTAL, DESIGN_R4 §2): the deployment of
+# SGLang's nightly static-batch cells. cmd/sglang_layered_glm4moe_test.go reads it.
+kind: Scenario
+name: glm-4.6-bf16-h200-tp8-sglang
+model: glm-4.6
+engine: {kind: sglang}
+cluster: {hardware: h200, nodes: 1, gpus_per_node: 8}
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+---
+kind: Deployment
+name: glm-4.6-bf16-h200-tp8-sglang
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 8, pp: 1, dp: 1}
+    engine: {trust_remote_code: true}

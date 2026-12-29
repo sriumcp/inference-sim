@@ -277,3 +277,12 @@ relative bias; their sizes (`sconv_kernel_size` 4, `d_rel` 16, `rel_extent` 1024
 - The bf16 linears are on cuBLAS, as in every other forward here, though `bf16_gemm_backend auto` prefers a CuTe kernel on sm_100.
 - The log-scaling factor, computed once a step, and the queries it does not scale are not counted.
 - The SWA pool's own token count bounds no admission (as for gpt-oss and Laguna).
+
+### GLM-4.6 (bf16, Hopper and Blackwell)
+
+`lower/forward_glm4moe.go` lowers GLM-4.6 at c4af57ff alone, tensor parallel over a bf16 cache: FlashAttention 3 and SGLang's
+Triton experts on sm_90, TRT-LLM's attention and experts on sm_100 (`_glm4_moe_overrides`). No kernel is new. Assumptions:
+
+- `use_qk_norm` and `norm_topk_prob`, which the graph does not carry, are true: the first as the checkpoint's configuration sets
+  it, the second as the configuration class defaults. With the second TRT-LLM's kernel chooses the experts itself.
+- SGLang ships no tuned Triton configuration for 160 experts of 192 rows, so `get_default_config` holds.

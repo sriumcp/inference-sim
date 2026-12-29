@@ -982,7 +982,7 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 			// forms; the substrate prices it from the routed experts' bf16 format and the grouped-GEMM
 			// ramp the registry holds for the chip. Only an architecture whose routing is stated below
 			// reaches it.
-			if a := g.Global.Architecture; a != "Qwen3_5MoeForConditionalGeneration" && a != "Qwen4ExpForConditionalGeneration" && a != "Qwen3MoeForCausalLM" && a != "NemotronHForCausalLM" {
+			if a := g.Global.Architecture; a != "Qwen3_5MoeForConditionalGeneration" && a != "Qwen4ExpForConditionalGeneration" && a != "Qwen3MoeForCausalLM" && a != "NemotronHForCausalLM" && a != glm4MoeArch {
 				return plan.KernelImpl{}, "", &NotLowered{Name: "moe_runner_backend=flashinfer_trtllm on " + string(routedExpertsDType(g)) + " experts", Issue: issueLower}
 			}
 		default:
@@ -1006,9 +1006,13 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 		//     both Nemotron-3-Super checkpoints the oracle reads (revisions 2dc98e2a, ff433f54). ASSUMED for the
 		//     other Nemotron-H checkpoints; were it false, SGLang's own top-k would be a launch of its own.
 		switch textArchitecture(g) {
+		//   - Glm4MoeForCausalLM: Glm4MoeSparseMoeBlock binds RoutingMethodType.DeepSeekV3 with a grouped top-k, a correction
+		//     bias and renormalize=norm_topk_prob (models/glm4_moe.py@c4af57ff), its shared expert a separate MLP, so the
+		//     bypass holds iff norm_topk_prob does. ASSUMED: it is true, transformers' default for glm4_moe; the graph does
+		//     not carry it. Were it false, SGLang's own top-k would be a launch of its own.
 		//   - Glm5NextForConditionalGeneration: models/glm5_next.py builds DeepseekV2MoE, whose routing method is
 		//     DeepSeekV3 with a grouped top-k, a correction bias and norm_topk_prob true (deepseek_v2.py:780-850).
-		case "DeepseekV3ForCausalLM", "GlmMoeDsaForCausalLM", "NemotronHForCausalLM", "Glm5NextForConditionalGeneration":
+		case "DeepseekV3ForCausalLM", "GlmMoeDsaForCausalLM", "NemotronHForCausalLM", "Glm5NextForConditionalGeneration", glm4MoeArch:
 			return plan.KernelImpl{}, plan.RoutingFused, nil
 		case "DeepseekV4ForCausalLM", "DeepseekV41ForCausalLM":
 			return plan.KernelImpl{}, plan.RoutingSeparate, nil
