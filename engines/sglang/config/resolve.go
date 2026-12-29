@@ -362,8 +362,8 @@ func (r *resolver) run() {
 	r.applyMuseSparkLaunchDefaults()
 	// validate_prefill_only_disable_kv_cache_args: no change here.
 	r.handleDecodeContextParallelism()
-	// apply_inkling_prefill_cuda_graph_default, apply_muse_glimmer_prefill_cuda_graph_max_bs_default
-	// (other architectures) and handle_dwdp: no change here.
+	r.applyInklingPrefillCudaGraphDefault()
+	// apply_muse_glimmer_prefill_cuda_graph_max_bs_default (another architecture) and handle_dwdp: no change here.
 	r.handleCudaGraphConfig()
 	// handle_{hpu,cpu,npu,mps,xpu}_backends, handle_symm_mem_device_support and
 	// handle_platform_defaults (an out-of-tree platform's hook; CUDA has none): no change here.

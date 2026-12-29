@@ -19,6 +19,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
+	mcoll "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/coll"
 	mcsa "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
@@ -222,7 +223,8 @@ func hyperHead(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.
 }
 
 // allReduce: a hidden-state all-reduce with no fused norm (CudaCommunicator's order). Entry Shape N
-// the hidden size, Window the tokens the message is padded to a multiple of (0: none), Collective the group; row vLLM's custom all-reduce, whose Layer 4 rule picks the
+// the hidden size, Window the tokens the message is padded to a multiple of (0: none), Heads shapeflag.SummedInPlace where the
+// rows already stand in the buffer it runs in, Collective the group; row vLLM's custom all-reduce, whose Layer 4 rule picks the
 // backend by size.
 func allReduce(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
 	if l.Collective == nil || l.Collective.Group <= 1 {
@@ -232,8 +234,12 @@ func allReduce(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.
 	if m := int64(l.Shape.Window); m > 1 {
 		rows = (rows + m - 1) / m * m
 	}
+	flags := forward.GraphFlag(l, c.Launch)
+	if l.Shape.Heads == shapeflag.SummedInPlace {
+		flags |= mcoll.FlagInPlace
+	}
 	from := len(dst)
-	dst = fcoll.AppendAllReduce(dst, o.Row(l), rows, int64(l.Shape.N), l.Collective.Group, forward.GraphFlag(l, c.Launch))
+	dst = fcoll.AppendAllReduce(dst, o.Row(l), rows, int64(l.Shape.N), l.Collective.Group, flags)
 	if len(dst) > from {
 		dst[from].Desc.Shape.Within = l.Shape.M == shapeflag.SameLaunch
 	}

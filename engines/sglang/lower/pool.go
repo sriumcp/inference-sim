@@ -874,6 +874,13 @@ func expertsKernel(a *config.ServerArgs, g *model.Graph, chip *hardware.Chip, no
 		if major, _ := chip.CapabilityMajor(); major != 10 {
 			return plan.KernelImpl{}, "", &NotLowered{Name: "moe_runner_backend=flashinfer_trtllm_routed on compute capability " + chip.ComputeCapability, Issue: issueLower}
 		}
+		if g.Global.Architecture == config.InklingArch && storesNVFP4(g) {
+			// The layers the quantization leaves in bf16 run the model's own Triton functions (InklingMoE._forward_routed,
+			// models/inkling_common/moe.py:936-969@c4af57ff). A plan names one kernel, so it names none and says so.
+			note("moe_runner_backend", a.MoeRunnerBackend, "the nvfp4 layers' experts run FlashInfer's TRT-LLM kernel and the layer "+
+				"left in bf16 the model's own Triton one; the plan names no experts kernel and the substrate prices each layer by its stored format")
+			return plan.KernelImpl{}, plan.RoutingSeparate, nil
+		}
 		switch d := routedExpertsDType(g); d {
 		case model.DTypeFP8, model.DTypeNVFP4, model.DTypeBF16:
 			return plan.KernelImpl{}, plan.RoutingSeparate, nil

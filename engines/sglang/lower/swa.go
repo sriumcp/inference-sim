@@ -165,8 +165,8 @@ func layerKVBytes(n model.Node, attnTP, elem int) int64 {
 }
 
 // SlidingWindowSize is the KV cache configurator's sliding_window_size, the window its SWA request cap
-// is sized from: a model with get_attention_sliding_window_size states its own (GPT-OSS's is the
-// configuration's sliding_window less one, gpt_oss.py:126-127@c4af57ff), and any other hybrid SWA model
+// is sized from: a model with get_attention_sliding_window_size states its own (GPT-OSS's and Inkling's are the
+// configuration's sliding window less one, gpt_oss.py:126-127, inkling.py:1104-1105@c4af57ff), and any other hybrid SWA model
 // reads the configuration's sliding_window (resolve_sliding_window_size,
 // model_runner_components/load_model_utils.py:213-226@c4af57ff), which the graph states as the window.
 // Zero is a model with no sliding-window layer.
@@ -175,7 +175,7 @@ func SlidingWindowSize(g *model.Graph) int {
 	for _, r := range model.WindowRings(g) {
 		w = max(w, r.Window)
 	}
-	if w > 0 && g.Global.Architecture == "GptOssForCausalLM" {
+	if a := g.Global.Architecture; w > 0 && (a == "GptOssForCausalLM" || a == config.InklingArch) {
 		return w - 1
 	}
 	return w

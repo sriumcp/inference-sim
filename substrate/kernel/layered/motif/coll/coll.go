@@ -62,6 +62,8 @@ const (
 	FlagAllGather
 	// FlagReduceScatter: an NCCL reduce-scatter (else an all-reduce); exclusive with FlagAllGather.
 	FlagReduceScatter
+	// FlagInPlace: the rows already stand in the symmetric buffer the all-reduce runs in, and its sum is read there.
+	FlagInPlace
 )
 
 // FlagTokenPush: the group's ranks exchange rows by writing them into each other's memory (TokenPush). It is clear of bits

@@ -1,0 +1,19 @@
+# Inkling (NVFP4) on eight B200 at tp 8 on SGLang, priced by the layered core (EXPERIMENTAL, DESIGN_R4 §2): the deployment
+# of SGLang's nightly static-batch cells. cmd/sglang_layered_inkling_test.go reads it.
+kind: Scenario
+name: inkling-nvfp4-b200-tp8-sglang
+model: inkling-nvfp4
+engine: {kind: sglang}
+cluster: {hardware: b200, nodes: 1, gpus_per_node: 8}
+coefficients: [cost-model-primitives, cost-model-collectives, cost-model-host-overheads, cost-model-attention, cost-model-recurrent, cost-model-memory]
+---
+kind: Deployment
+name: inkling-nvfp4-b200-tp8-sglang
+pricing: {core: layered}
+pools:
+  - role: colocated
+    nodes: 1
+    parallel: {tp: 8, pp: 1, dp: 1}
+    engine: {trust_remote_code: true, quantization: modelopt_fp4, attention_backend: fa4, page_size: 128,
+      fp4_gemm_runner_backend: flashinfer_trtllm, moe_runner_backend: flashinfer_trtllm_routed, enable_torch_symm_mem: true,
+      mamba_radix_cache_strategy: extra_buffer, mem_fraction_static: 0.85, swa_full_tokens_ratio: 0.1, mamba_full_memory_ratio: 0.1}

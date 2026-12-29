@@ -65,6 +65,8 @@ func (r *resolver) handleModelSpecificAdjustments() {
 		r.handleMambaRadixCache()
 	case r.isMuseSpark():
 		r.museSparkOverrides()
+	case r.isInkling():
+		r.inklingOverrides()
 	}
 	if deepseekFamily[r.model.Architecture] && r.model.IsDeepseekDSA {
 		// SGLANG_DSA_PREFILL_DENSE_ATTN_KV_LEN_THRESHOLD is an environment default, not a field.

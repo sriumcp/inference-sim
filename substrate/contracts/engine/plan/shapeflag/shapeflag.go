@@ -387,3 +387,7 @@ const (
 	GlueVerify = 1
 	GlueDraft  = 2
 )
+
+// SummedInPlace, in an all_reduce entry's Shape.Heads, says that the rows already stand in the symmetric-memory buffer the
+// all-reduce runs in and that its sum is read there, so nothing is copied in or out.
+const SummedInPlace = 1

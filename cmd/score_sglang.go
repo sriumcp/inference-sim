@@ -38,9 +38,10 @@ type cellServerArgs struct {
 // sglangFlagAliases are the run flags that are not their field's name with dashes: a declared
 // alias, or argparse's unique-prefix abbreviation (engines/sglang/fields/declarations.json flags).
 var sglangFlagAliases = map[string]struct{ field, why string }{
-	"tp":    {"tp_size", "argparse abbreviation of --tp-size (the one flag with prefix --tp; parallel.py:49@c4af57ff)"},
-	"ep":    {"ep_size", "declared alias of --ep-size (parallel.py:323@c4af57ff)"},
-	"model": {"model_path", "declared alias of --model-path (model.py:50@c4af57ff)"},
+	"tp":               {"tp_size", "argparse abbreviation of --tp-size (the one flag with prefix --tp; parallel.py:49@c4af57ff)"},
+	"ep":               {"ep_size", "declared alias of --ep-size (parallel.py:323@c4af57ff)"},
+	"model":            {"model_path", "declared alias of --model-path (model.py:50@c4af57ff)"},
+	"fp4_gemm_backend": {"fp4_gemm_runner_backend", "the field's declared flag, --fp4-gemm-backend (exec_.py:339@c4af57ff)"},
 }
 
 // sglangResolvedLog ends the source of server_args that are the server's log of its resolved arguments, not a launch command.

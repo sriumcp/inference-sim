@@ -227,6 +227,32 @@ func TestHybridPoolPlanSharesTheBudgetAndCapsTheRequests(t *testing.T) {
 	}
 }
 
+// A model with both recurrent states and sliding-window layers (Inkling): the state pool takes its share of the budget first
+// (_profile_available_bytes, kv_cache_configurator.py:3347-3369@c4af57ff), and the hybrid sliding-window configurator splits
+// what is left between the full layers' cell and the window layers' share of it, so the full pool holds fewer tokens than
+// either rule alone leaves and the bytes it charges a token are both layers'.
+func TestHybridPoolPlanSplitsWhatTheStatesLeaveOverTheWindows(t *testing.T) {
+	const gib = int64(1 << 30)
+	k := hybridKernel{weights: 40 * gib, perToken: 1 << 20, fixedPerSeq: 3 * 64 << 20}
+	in := PoolInput{PreModelLoadGiB: 80, MemFractionStatic: 0.9, PageSize: 128, ContextLen: 8192, AttnDPSize: 1,
+		Mamba: &MambaPoolInput{Strategy: cache.MambaExtraBuffer, FullMemoryRatio: 0.1}}
+	states, err := PoolPlan(k, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.SWA = &cache.HybridSWA{SWACellBytes: 5 << 20, Ratio: 0.1, Window: 511}
+	both, err := PoolPlan(k, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if both.MambaSize != states.MambaSize || both.CellBytes != 3<<19 {
+		t.Errorf("%d state slots and %d bytes a token; want the %d slots the states take alone and 1.5 MiB", both.MambaSize, both.CellBytes, states.MambaSize)
+	}
+	if want := states.MaxTotalNumTokens * 2 / 3; both.MaxTotalNumTokens > want || both.MaxTotalNumTokens < want-2*in.PageSize {
+		t.Errorf("%d tokens, want about %d of the %d the full layers alone would hold", both.MaxTotalNumTokens, want, states.MaxTotalNumTokens)
+	}
+}
+
 // The state a request holds is what SGLang's state shape gives (convolution and temporal state), which
 // the host states from the model graph; the cost model's per-sequence bytes count the temporal state
 // alone. A stated size replaces the cost model's, and a larger state leaves fewer slots in the same budget.

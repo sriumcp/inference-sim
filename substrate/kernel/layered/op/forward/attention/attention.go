@@ -103,7 +103,8 @@ func context(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Pro
 		p.Row = o.Row(l)
 		p.Desc = dispatch.ProblemDesc{Kind: dispatch.ProblemAttention, Shape: motif.Shape{
 			Batch: b, M: mean(q, b), K: mean(k, b), N: int64(l.Shape.HeadDim),
-			Groups: int64(l.Shape.Heads)<<16 | int64(l.Shape.KVHeads), In: l.Shape.Dtype, Out: l.Shape.Dtype, Flags: flags, Wide: wide}}
+			Groups: int64(l.Shape.Heads)<<16 | int64(l.Shape.KVHeads), In: l.Shape.Dtype, Out: l.Shape.Dtype, Flags: flags, Wide: wide,
+			Spread: int64(l.Shape.Spread)}}
 		dst = append(dst, p)
 	}
 	add(bd, qd, kd, flags)
@@ -178,9 +179,13 @@ func lengths(mean, longest float64) (upTo, at func(float64) float64) {
 
 func mean(sum, n int64) int64 { return int64(math.RoundToEven(float64(sum) / float64(n))) }
 
-// class: layers of one window, head dim and verify form share their context prices.
+// class: layers of one window, head dim and verify form share their context prices, those with a relative bias apart.
 func class(l *plan.LoweredLayer) int {
-	return l.Shape.K<<60 | l.Shape.N<<44 | l.Shape.M<<36 | l.Shape.Window<<12 | l.Shape.HeadDim
+	c := l.Shape.K<<60 | l.Shape.N<<44 | l.Shape.M<<36 | l.Shape.Window<<12 | l.Shape.HeadDim
+	if l.Shape.Spread > 0 {
+		c |= 1 << 38
+	}
+	return c
 }
 
 func init() {

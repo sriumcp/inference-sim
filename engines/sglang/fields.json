@@ -21578,7 +21578,8 @@
       "name": "enable_torch_symm_mem",
       "source": "config",
       "write_as": {
-        "in": "none"
+        "in": "engine",
+        "path": "enable_torch_symm_mem"
       },
       "status": "not_modelled",
       "evidence": {

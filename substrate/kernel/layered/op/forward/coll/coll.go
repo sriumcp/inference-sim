@@ -11,7 +11,9 @@
 //
 //	RoleAllReduceNorm  one entry per all-reduce+norm (two per decoder layer); Shape.N the hidden
 //	                   size; Collective.Group the tensor-parallel ranks (nil: one rank, the norm
-//	                   alone); KernelImpl the row the all-reduce runs (FlashInfer's fusion row).
+//	                   alone); KernelImpl the row the all-reduce runs (FlashInfer's fusion row);
+//	                   Shape.K the width of a short convolution the same kernel runs on the sum
+//	                   (0: none).
 //	RoleLogitsGather   Shape.N the full vocabulary; Collective.Group the ranks (nil or 1: no
 //	                   problem); KernelImpl NCCL's ncclDevKernel all_gather row.
 //	RoleAllGather      Shape.N the gathered width in bf16 elements; Collective.Group the ranks;
@@ -71,6 +73,7 @@ func allReduceNorm(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst [
 	if l.Shape.M > 0 { // shapeflag.HandsOverRows
 		p.Desc.Shape.Batch, p.Desc.Shape.Groups = int64(l.Shape.M), int64(max(l.Shape.KVHeads, 1))
 	}
+	p.Desc.Shape.K = int64(l.Shape.K)
 	return append(dst, p), nil
 }
 

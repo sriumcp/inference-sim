@@ -185,39 +185,6 @@
    "issue": "inference-sim/blis-sglang#53"
   },
   {
-   "id": "config/attention.go:fa4PageConstraint:||->&&#1:if (is(a, \"fa4\") || is(d, \"fa4\") || is(p, \"fa4\")) && !r.model.useMLA() && r.chip.isSM100() && topk <= 1 {",
-   "needs": {
-    "value": [
-     "attention_backend",
-     "fa4"
-    ]
-   },
-   "stage": "S17",
-   "issue": "inference-sim/blis-sglang#53"
-  },
-  {
-   "id": "config/attention.go:fa4PageConstraint:||->&&#2:if (is(a, \"fa4\") || is(d, \"fa4\") || is(p, \"fa4\")) && !r.model.useMLA() && r.chip.isSM100() && topk <= 1 {",
-   "needs": {
-    "value": [
-     "attention_backend",
-     "fa4"
-    ]
-   },
-   "stage": "S17",
-   "issue": "inference-sim/blis-sglang#53"
-  },
-  {
-   "id": "config/attention.go:fa4PageConstraint:<=-><#1:if (is(a, \"fa4\") || is(d, \"fa4\") || is(p, \"fa4\")) && !r.model.useMLA() && r.chip.isSM100() && topk <= 1 {",
-   "needs": {
-    "value": [
-     "attention_backend",
-     "fa4"
-    ]
-   },
-   "stage": "S17",
-   "issue": "inference-sim/blis-sglang#53"
-  },
-  {
    "id": "config/attention.go:upper:<=-><#1:if 'a' <= c && c <= 'z' {",
    "needs": {
     "value": [

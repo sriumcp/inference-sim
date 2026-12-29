@@ -134,7 +134,7 @@ var acceptedFields = map[string][]any{
 	// The allowlist admits backend names. ServerArgs checks the TRT-LLM platform and KV cache after
 	// model overrides (python/sglang/srt/arg_groups/attention_hook.py:189-232@c4af57ff). The lower
 	// package checks the resolved builders and records the backend as a substitution in the Result.
-	"attention_backend": {nil, "flashinfer", "fa3", "dsa", "dsv4", "trtllm_mla", "trtllm_mha", "triton"},
+	"attention_backend": {nil, "flashinfer", "fa3", "fa4", "dsa", "dsv4", "trtllm_mla", "trtllm_mha", "triton"},
 	// The MoE runners the lowering prices: auto, and the runners SGLang's resolution selects itself on the
 	// accepted models (flashinfer_trtllm, flashinfer_mxfp4, triton). A stated runner takes the place of auto in
 	// handle_moe_kernel_config (moe_hook.py:68-178@c4af57ff), which config ports; any other runner is refused here. A runner
@@ -150,7 +150,10 @@ var acceptedFields = map[string][]any{
 	"enable_megamoe_for_layernorm_sp": nil,
 	// The NVFP4 linears' and experts' kernel: auto is marlin below compute capability 10 (the field's help,
 	// arg_groups/fields/exec_.py:327-337@c4af57ff), so stating it there changes nothing; checkAccepted refuses it elsewhere.
-	"fp4_gemm_runner_backend": {"auto", "marlin"},
+	// Inkling's servers state flashinfer_trtllm (inkling.go).
+	"fp4_gemm_runner_backend": {"auto", "marlin", "flashinfer_trtllm"},
+	// PyTorch's symmetric memory for the all-reduces, whose kernels only Inkling's forward lowers (lower/forward_inkling.go).
+	"enable_torch_symm_mem": nil,
 	// The FlashInfer ops left at their own heuristic by the start-up tuning; the lowering reads the grouped 4-bit
 	// GEMM's name and checkAccepted refuses any other.
 	"flashinfer_autotune_skip_ops": nil,
@@ -333,6 +336,7 @@ var acceptedModels = map[string][]int{
 	"Qwen4ExpForConditionalGeneration":        {9, 10},
 	"MiniMaxM3SparseForConditionalGeneration": {9, 10},
 	"PixtralForConditionalGeneration":         {10},
+	InklingArch:                               {10},
 }
 
 // unloweredDrafters are accepted architectures whose MTP draft model SGLang builds by renaming the
@@ -403,7 +407,14 @@ func checkAccepted(args *ServerArgs, in Input) error {
 		return &NotModelled{Name: "bf16_gemm_backend", Value: args.Bf16GemmBackend,
 			Reason: "Resolve models this backend on compute capability 10 only, where auto selects it", Issue: refusalIssue("bf16_gemm_backend", args.Bf16GemmBackend)}
 	}
-	if args.Fp4GemmRunnerBackend != "auto" && in.Chip.Capability[0] >= 10 {
+	inkling := in.Model.Architecture == InklingArch
+	if b := args.AttentionBackend; !inkling && b != nil && *b == "fa4" {
+		return &NotModelled{Name: "attention_backend", Value: *b, Reason: "Resolve models FlashAttention 4 for Inkling only", Issue: refusalIssue("attention_backend", *b)}
+	}
+	if !inkling && args.EnableTorchSymmMem {
+		return &NotModelled{Name: "enable_torch_symm_mem", Value: true, Reason: "Resolve models symmetric-memory all-reduces for Inkling only", Issue: refusalIssue("enable_torch_symm_mem", true)}
+	}
+	if args.Fp4GemmRunnerBackend != "auto" && !(inkling && args.Fp4GemmRunnerBackend == "flashinfer_trtllm") && (in.Chip.Capability[0] >= 10 || args.Fp4GemmRunnerBackend != "marlin") {
 		return &NotModelled{Name: "fp4_gemm_runner_backend", Value: args.Fp4GemmRunnerBackend,
 			Reason: "Resolve models this backend below compute capability 10 only, where auto selects it", Issue: refusalIssue("fp4_gemm_runner_backend", args.Fp4GemmRunnerBackend)}
 	}

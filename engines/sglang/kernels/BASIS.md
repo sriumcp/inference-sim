@@ -258,3 +258,22 @@ one the method ignores runs Triton's. Below sm_100 the NVFP4 checkpoints run FP4
 - `moe_routed_scaling_factor` and `moe_router_logit_softcapping`, which the graph does not carry, are LagunaConfig's defaults
   (1 and 0), where neither launches anything; another value would add one or three streaming launches a layer.
 - The heads' gate counts PyTorch's four launches (cast, softplus, cast, product); a softplus is 3 operations and 2 special functions.
+
+### Inkling (NVFP4, Blackwell, eight ranks)
+
+`lower/forward_inkling.go` lowers Inkling on sm_100, at c4af57ff alone, at tp 8 as SGLang's nightly servers run it: `fa4` over a
+bf16 cache in pages of 128, `flashinfer_trtllm_routed`, `--enable-torch-symm-mem`, the extra buffer of convolution states, and
+full graphs for decode and prefill. Every other setting it names is refused. The graph carries no short convolution and no
+relative bias; their sizes (`sconv_kernel_size` 4, `d_rel` 16, `rel_extent` 1024) are the checkpoint's `config.json`. Assumptions:
+
+- FlashAttention 4's kernel (`motifs.FA4Bias`) takes the softmax loop, final stage and restart of TRT-LLM's generated prefill at
+  the same tile (128 by 128, two query tiles a block); what the bias adds (its conversion, 512 clocks a tile, and a packed scale,
+  64, on tiles past its reach) and the splits (`num_splits_heuristic`) are counted. A full layer's pool holds over 16384 tokens.
+- An all-reduce in the symmetric buffer moves what PyTorch's multimem one does without its copies, whichever of SGLang's three
+  in-place kernels its table names; the table gives the blocks. The fused decode kernel is a push whose copies the switch makes.
+  The shared experts' output it also reads (a row a token) is not counted.
+- The routed experts of layer 2, which the checkpoint leaves in bf16, run Inkling's own Triton functions: SGLang's Triton MoE
+  at their blocks (16 rows up to 6144 routed rows, 128 above). Their one-launch preprocessing is priced as that MoE's sort.
+- The bf16 linears are on cuBLAS, as in every other forward here, though `bf16_gemm_backend auto` prefers a CuTe kernel on sm_100.
+- The log-scaling factor, computed once a step, and the queries it does not scale are not counted.
+- The SWA pool's own token count bounds no admission (as for gpt-oss and Laguna).

@@ -361,27 +361,32 @@ func PoolPlan(k kernel.Kernel, in PoolInput) (Runtime, error) {
 		cell = KVCellBytes(k) + in.DraftCellDelta + in.IndexCellBytes
 	}
 	if m := in.Mamba; m != nil {
-		if in.SWA != nil {
-			return Runtime{}, fmt.Errorf("sglang: a hybrid model with both recurrent and sliding-window layers is not modelled (inference-sim/inference-sim#2359)")
-		}
 		return hybridPoolPlan(k, in, *m, budget, cell)
 	}
-	var tokens int
-	if s := in.SWA; s != nil {
-		// The configurator adds the SWA pool's share to the full layers' cell. The SWA pool's own token count
-		// bounds no allocation here: the SWA allocator is not modelled (inference-sim/inference-sim#2343).
-		if tokens, _, err = cache.HybridSWATokenCapacity(budget, cell, *s, in.PageSize, in.MaxTotalTokens); err != nil {
-			return Runtime{}, err
-		}
-		if s.RequestCap == 0 {
-			cell = int64(math.Ceil(float64(cell) + s.Ratio*float64(s.SWACellBytes)))
-		}
-	} else if tokens, err = cache.TokenCapacity(budget, cell, in.PageSize, in.MaxTotalTokens, in.ContextLen); err != nil {
+	tokens, cell, err := kvCapacity(in, budget, cell)
+	if err != nil {
 		return Runtime{}, err
 	}
 	reqs := cache.MaxNumReqs(tokens, in.ContextLen, in.MaxRunningRequests, in.AttnDPSize)
 	return Runtime{MaxTotalNumTokens: tokens, ReqPoolSize: reqs, MaxRunningRequests: reqs, ContextLen: in.ContextLen,
 		BudgetBytes: budget, CellBytes: cell}, nil
+}
+
+// kvCapacity is the token capacity a KV budget buys (config_from_budget, kv_cache_configurator.py:3525-3562@c4af57ff) and the
+// bytes it charges a token, cell or, in a hybrid sliding-window model's pools, more: the configurator adds the SWA pool's
+// share to the full layers' cell. The SWA pool's own token count bounds no allocation here: the SWA allocator is not
+// modelled (inference-sim/inference-sim#2343).
+func kvCapacity(in PoolInput, budget, cell int64) (int, int64, error) {
+	s := in.SWA
+	if s == nil {
+		tokens, err := cache.TokenCapacity(budget, cell, in.PageSize, in.MaxTotalTokens, in.ContextLen)
+		return tokens, cell, err
+	}
+	tokens, _, err := cache.HybridSWATokenCapacity(budget, cell, *s, in.PageSize, in.MaxTotalTokens)
+	if s.RequestCap == 0 {
+		cell = int64(math.Ceil(float64(cell) + s.Ratio*float64(s.SWACellBytes)))
+	}
+	return tokens, cell, err
 }
 
 // mambaConfig is the recurrent-state settings the scheduler reads for a hybrid model whose states
@@ -422,7 +427,8 @@ func mambaConfig(a SchedArgs, rt Runtime) (*sched.MambaConfig, error) {
 }
 
 // hybridPoolPlan sizes the pools of a hybrid model that keeps its states in the radix cache: the
-// state pool takes its share of the budget (MambaCacheSize), the full-attention KV pool the rest, and
+// state pool takes its share of the budget (MambaCacheSize) before the KV pools are sized (_profile_available_bytes, kv_cache_
+// configurator.py:3347-3369@c4af57ff), those of a model with sliding-window layers too take the rest, and
 // the request pool is capped by the state slots a running request is charged (MaxNumReqsMamba,
 // resolve_max_num_reqs; kv_cache_configurator.py:3119-3175, 3229-3411@297e54fd). One state a request
 // holds is the cost model's per-sequence fixed bytes over the states the plan keeps it in (its working
@@ -445,7 +451,7 @@ func hybridPoolPlan(k kernel.Kernel, in PoolInput, m MambaPoolInput, budget int6
 	if err != nil {
 		return Runtime{}, err
 	}
-	tokens, err := cache.TokenCapacity(int64(restGiB*gib), cell, in.PageSize, in.MaxTotalTokens, in.ContextLen)
+	tokens, cell, err := kvCapacity(in, int64(restGiB*gib), cell)
 	if err != nil {
 		return Runtime{}, err
 	}

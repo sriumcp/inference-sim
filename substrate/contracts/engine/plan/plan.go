@@ -589,7 +589,7 @@ type PrimitiveShape struct {
 	M, N, K int
 	Experts int
 	// Spread is how unevenly a grouped multiply's experts are used, in thousandths
-	// (model.Node.RoutingSpread); 0 is uniform.
+	// (model.Node.RoutingSpread); 0 is uniform. On an attention entry it is the positions a relative bias on the scores spans.
 	Spread int
 	// SpreadGrowth is how fast that spread grows with the step's tokens, in thousandths (model.Node.RoutingGrowth).
 	SpreadGrowth int

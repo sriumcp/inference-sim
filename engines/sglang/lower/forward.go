@@ -198,6 +198,9 @@ func lowerForward(p *plan.PoolPlan, a *config.ServerArgs, g, draft *model.Graph,
 	if arch == lagunaArch {
 		return lowerLaguna(p, a, g, chip, rel)
 	}
+	if arch == config.InklingArch {
+		return lowerInkling(p, a, g, chip, rel)
+	}
 	if config.IsMiniMaxM3(arch) {
 		return lowerMiniMaxM3(p, a, g, draft, chip, rel)
 	}

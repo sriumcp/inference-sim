@@ -104,10 +104,16 @@ func Join(w *motif.Work, split int64) {
 // PrefillLaunch is a generated prefill: Units (request, head) pairs of Queries new tokens after Cached ones, or, not
 // Causal, against Cached keys alone. Scores and Sums are the clocks of a step's two matrix products, queries by keys and
 // scores by values, TileBytes the bytes a query tile waits for before its first step.
+//
+// Group is the heads whose queries of one token follow each other in a unit's rows (0: one), and Split the blocks a unit's
+// keys are split over (0: one), counted in Units. Of the key tiles a query tile walks, up to Biased take BiasClocks more in
+// the softmax loop and the others FarClocks.
 type PrefillLaunch struct {
 	Units, Queries, Cached, Window int64
 	Causal                         bool
 	Scores, Sums, TileBytes        float64
+	Group, Split, Biased           int64
+	BiasClocks, FarClocks          float64
 }
 
 // Work is the launch at head dimension dim. Its blocks go to the SMs in turn, every unit's first block before any second
@@ -165,13 +171,15 @@ func (p *PrefillLaunch) busiest(at, blocks, tiles, perBlock, sms int64, one, two
 		}
 		i := b * perBlock
 		a := p.keyTiles(i)
+		clocks += c * p.bias(a)
 		if perBlock == 1 || i+1 >= tiles {
 			clocks, n = clocks+c*float64(a)*one, n+c
 			continue
 		}
 		z := p.keyTiles(i + 1)
+		clocks += c * p.bias(z)
 		both := z
-		if p.Window > 0 && z == p.windowTiles() {
+		if g := max(p.Group, 1); p.Window > 0 && z == Cdiv(p.windowTiles(), max(p.Split, 1)) && (i+1)/g > i/g {
 			both-- // the window has moved by a tile between the two
 		}
 		both = min(a, both)
@@ -188,12 +196,18 @@ func (p *PrefillLaunch) windowTiles() int64 {
 func (p *PrefillLaunch) keyTiles(i int64) int64 {
 	k := Cdiv(p.Cached, trtform.KeyTile)
 	if p.Causal {
-		k += i + 1
+		k += i/max(p.Group, 1) + 1
 	}
 	if p.Window > 0 {
 		k = min(k, p.windowTiles())
 	}
-	return k
+	return Cdiv(k, max(p.Split, 1))
+}
+
+// bias is the clocks a relative bias adds to the softmax loop of a query tile that walks k key tiles.
+func (p *PrefillLaunch) bias(k int64) float64 {
+	near := min(k, Cdiv(p.Biased, max(p.Split, 1)))
+	return float64(near)*p.BiasClocks + float64(k-near)*p.FarClocks
 }
 
 // ExpRate is the chip's exponential-unit throughput over compute capability 10.0's (trtform.ExpRate).

@@ -118,6 +118,9 @@ func tritonMoE(q *dispatch.Query, _ dispatch.Env) (dispatch.KernelChoice, error)
 		inter = s.N / 2
 	}
 	c := fusedConfig(q.Row.Arch, s.In, max(s.M, 1), s.Groups/mm.EPOf(s.Flags), inter, s.Flags&mm.FlagUntuned != 0)
+	if q.Row.Version == InklingMoE {
+		c = inklingTile(max(s.M, 1), s.Batch)
+	}
 	i := facts.Instance{Kernel: mm.KernelFusedMoE, Config: fusedConfigID(c), Tile: [3]uint16{uint16(c.bm), uint16(c.bn), uint16(c.bk)},
 		Warps: c.warps, Stages: c.stages, Split: 1}
 	// The compiled facts are block-FP8 builds for compute capability 9, whose tiles below 64 rows swap A and B

@@ -107,6 +107,9 @@ func StatePerRequestBytes(g *model.Graph, tp int, mambaSsmDtype *string) (int64,
 	if tp < 1 {
 		return 0, fmt.Errorf("lower: tensor parallel width %d", tp)
 	}
+	if g.Global.Architecture == config.InklingArch {
+		return inklingStateBytes(g, tp), nil
+	}
 	kinds := map[string]*model.LayerKind{}
 	for i := range g.LayerKinds {
 		kinds[g.LayerKinds[i].ID] = &g.LayerKinds[i]

@@ -149,9 +149,15 @@ func TestLagunaNVFP4CheckpointsLowerOnBlackwellAlone(t *testing.T) {
 // lagunaForward is the layered forward of the checkpoint at tp ranks of a B200 under the engine block.
 func lagunaForward(t *testing.T, name string, tp int, block string) (*plan.PoolPlan, error) {
 	t.Helper()
+	return layeredForward(t, name, "b200", tp, block)
+}
+
+// layeredForward is the plan of the model at tp ranks of the chip under the engine block, for the layered core.
+func layeredForward(t *testing.T, name, chip string, tp int, block string) (*plan.PoolPlan, error) {
+	t.Helper()
 	d := pool(t, tp, block)
 	d.Pricing = &deployment.Pricing{Core: deployment.PricingLayered}
-	low, err := Pool(PoolInput{Deployment: d, Model: catalogGraph(t, name), Chip: chipFile(t, "b200")})
+	low, err := Pool(PoolInput{Deployment: d, Model: catalogGraph(t, name), Chip: chipFile(t, chip)})
 	if err != nil {
 		return nil, err
 	}

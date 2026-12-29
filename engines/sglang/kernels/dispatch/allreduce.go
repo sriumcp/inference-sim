@@ -155,6 +155,9 @@ func AllReduce(fused bool, nccl rules.Rule) rules.Rule {
 			// reduce_scatter_tensor, run on pynccl (parallel_state.py:1156-1176, 1327-1385).
 			return nccl(q, env)
 		}
+		if s.K > 0 {
+			return convolved(q)
+		}
 		n, S := int64(s.Coll.Group), s.Coll.Bytes
 		norm := s.Flags&coll.FlagNorm != 0
 		switch {

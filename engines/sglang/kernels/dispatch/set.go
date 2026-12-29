@@ -201,6 +201,8 @@ func Set(nccl rules.Rule) rules.Set {
 		RowTRTAttention:    tagged(trt.Attention),
 		RowTRTExperts:      trt.Experts,
 		RowFICutlass:       ficutlass,
+		RowSymm:            symmetric,
+		RowFA4:             fa4,
 		RowTritonMoE:       tritonMoE,
 		RowTritonAttention: tagged(tritonAttention), // the attention over selected tokens names its kernel
 		RowFIAttention:     mlaGuard(plannedMLA, flashInferAttention),
