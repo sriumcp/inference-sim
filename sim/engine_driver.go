@@ -47,7 +47,8 @@ type EngineDriverConfig struct {
 	// includes, as the compatibility engine's report does.
 	PostDecodeFixedOverhead int64
 	// OutputTokenProcessingTime is the host's per-emitted-token work in µs (detokenization and
-	// streaming), which delays the client's view of a token.
+	// streaming), which delays the client's view of every token alike: the first token's latency
+	// holds it, and no gap between tokens does.
 	OutputTokenProcessingTime int64
 	// QueueingTime is the host work before a request reaches the engine (tokenization and
 	// prompt preprocessing), in µs; nil means none.
@@ -576,9 +577,8 @@ func (d *EngineDriver) cover(r *driverReq, lane uint8, from, to int) {
 		// Grouped delivery: each step is written as apply writes a grouped one-token step, its
 		// own ITL entry (not a client chunk), then the client's view (deliver), which sends a
 		// group each time StreamInterval tokens have accumulated.
-		otp := d.cfg.OutputTokenProcessingTime
 		for _, end := range d.endLog[e0 : e0+k] {
-			gap := end - r.lastEnd + otp
+			gap := end - r.lastEnd
 			r.resumed = false
 			r.req.AppendStepGap(gap, 1, false)
 			r.lastEnd = end
@@ -663,7 +663,7 @@ func (d *EngineDriver) decodeStep(r *driverReq, cur, k int) {
 		r.runLen++
 	} else {
 		d.flushRun(r)
-		gap := end - r.lastEnd + int64(k)*d.cfg.OutputTokenProcessingTime
+		gap := end - r.lastEnd
 		r.req.AppendStepGap(gap, k, !grouped)
 	}
 	r.resumed = false
@@ -1698,7 +1698,7 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 			firstStep = true
 		}
 		if n == 1 && !grouped && !firstStep && (!d.cfg.ResumeGapFromLastToken || !r.resumed) {
-			// A one-token decode step: its gap, end - lastEnd + OutputTokenProcessingTime, joins
+			// A one-token decode step: its gap, end - lastEnd, joins
 			// the request's pending run when the run's last step is the one before this and set
 			// lastEnd; flushRun writes the run's entries as the branch below would have.
 			if r.runLen > 0 && (r.runStart+r.runLen != cur || r.lastEnd != d.endLog[cur-1]) {
@@ -1712,10 +1712,10 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 			r.lastEnd = end
 		} else if n > 0 {
 			d.flushRun(r)
-			// A step emitting n tokens is one ITL entry: the step's advance since the
-			// request's last emitting step plus n tokens of output processing (end - lastEnd +
-			// n x OutputTokenProcessingTime). The first token's own output processing is TTFT's.
-			gap := end - r.lastEnd + int64(n)*d.cfg.OutputTokenProcessingTime
+			// A step emitting n tokens is one ITL entry: the step's advance since the request's last
+			// emitting step. The output processor works beside the engine, so it hands on every
+			// token the same time after its step: that time is in TTFT, and in no gap between tokens.
+			gap := end - r.lastEnd
 			if d.cfg.ResumeGapFromLastToken && r.resumed {
 				// A resumed prefill's sampled token: its gap runs from the last token emitted
 				// before the preemption.
@@ -1756,17 +1756,16 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 }
 
 // flushRun writes r's pending run of one-token decode steps to its ITL, ClientITL and
-// ClientChunk lists: each step's gap from the step before (the run's first from runPrev) plus one
-// token of output processing, a chunk of one token.
+// ClientChunk lists: each step's gap from the step before (the run's first from runPrev), a chunk
+// of one token.
 func (d *EngineDriver) flushRun(r *driverReq) {
 	if r.runLen == 0 {
 		return
 	}
 	req := r.req
-	otp := d.cfg.OutputTokenProcessingTime
 	prev := r.runPrev
 	for _, e := range d.endLog[r.runStart : r.runStart+r.runLen] {
-		req.AppendStepGap(e-prev+otp, 1, true)
+		req.AppendStepGap(e-prev, 1, true)
 		prev = e
 	}
 	r.runLen = 0
@@ -1795,7 +1794,7 @@ func itlCap(r *Request) int {
 // processor, output_processor.py:406-425@3b3ffc97): the first output is sent at once, then a
 // group each time StreamInterval tokens have accumulated since the last send, and the finish
 // sends what is left (flushUndelivered). Each send after the first is one entry of the request's
-// ClientITL, the gap since the previous send plus the group's output processing, with its
+// ClientITL, the gap since the previous send, with its
 // token count in ClientChunk. The engine's own per-step ITL entries are not touched: the engine
 // schedules and samples as without it. stepGap is the step's own ITL entry, the gap of a first
 // send that is not this request's first output (the decode half of a disaggregated request).
@@ -1831,7 +1830,7 @@ func (d *EngineDriver) deliver(r *driverReq, emittedNow int, end int64, firstSte
 		return
 	}
 	m := total - r.sent
-	r.req.AppendChunk(end-r.clientEnd+int64(m)*d.cfg.OutputTokenProcessingTime, m)
+	r.req.AppendChunk(end-r.clientEnd, m)
 	r.sent, r.clientEnd = total, end
 }
 
@@ -1844,7 +1843,7 @@ func (d *EngineDriver) flushUndelivered(r *driverReq, f engine.Finished, end int
 		return
 	}
 	m := r.emitted - r.sent
-	r.req.AppendChunk(end-r.clientEnd+int64(m)*d.cfg.OutputTokenProcessingTime, m)
+	r.req.AppendChunk(end-r.clientEnd, m)
 	r.sent, r.clientEnd = r.emitted, end
 }
 

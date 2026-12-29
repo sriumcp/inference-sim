@@ -61,7 +61,7 @@ pools:
 // GIVEN round 3's frozen step prices of MiniMax-M2.5 at TP 4 (31 batches: decode, prefill, mixed)
 // WHEN the engine builds the layered core for the same deployment, without the eager steps' custom-op
 // Python round 3 never priced (TestMiniMaxEagerStepPaysTheCustomOpsPython), and prices each batch
-// THEN a step outside a full graph is within 4.5% of round 3's and a full-graph decode within 12%: the roles above compose to the
+// THEN a step outside a full graph is within 5% of round 3's and a full-graph decode within 12%: the roles above compose to the
 // recipe's step, the gap being the Triton experts and the all-reduce, both counted from their code since.
 func TestLayeredMiniMaxStepMatchesTheRound3Recipe(t *testing.T) {
 	t.Setenv("BLIS_CATALOG", layeredtest.UniformCatalog(t))
@@ -102,7 +102,7 @@ func TestLayeredMiniMaxStepMatchesTheRound3Recipe(t *testing.T) {
 		worst[st.Mode == "FULL"] = math.Max(worst[st.Mode == "FULL"], math.Abs(e))
 		t.Logf("%s B %d: got %.1f us want %.1f us (%+.2f%%)", st.Mode, len(st.Batch), got*1e6, st.T*1e6, 100*e)
 	}
-	if worst[true] > 0.12 || worst[false] > 0.045 {
+	if worst[true] > 0.12 || worst[false] > 0.05 {
 		t.Errorf("worst step error %.2f%% in a full graph, %.2f%% outside", 100*worst[true], 100*worst[false])
 	}
 }

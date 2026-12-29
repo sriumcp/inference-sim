@@ -46,7 +46,7 @@ func TestEngineDriver_StreamIntervalGroupsDelivery(t *testing.T) {
 	req := &Request{ID: "r", InputTokens: tokens(10), OutputTokens: tokens(25), ArrivalTime: 0}
 	d.InjectArrival(req)
 	d.Run()
-	want := []int64{10*101 + 10*5, 10*101 + 10*5, 4*101 + 4*5}
+	want := []int64{10 * 101, 10 * 101, 4 * 101}
 	if !reflect.DeepEqual(req.ClientITL, want) {
 		t.Errorf("ClientITL = %v, want %v", req.ClientITL, want)
 	}
@@ -56,7 +56,7 @@ func TestEngineDriver_StreamIntervalGroupsDelivery(t *testing.T) {
 	if req.FirstTokenTime != 115 {
 		t.Errorf("TTFT = %d, want 115: the first output is sent at once", req.FirstTokenTime)
 	}
-	if got, w := d.Metrics.RequestE2Es["r"], float64(115+24*101+24*5); got != w {
+	if got, w := d.Metrics.RequestE2Es["r"], float64(115+24*101); got != w {
 		t.Errorf("E2E = %v, want %v: grouping moves no token's production", got, w)
 	}
 }

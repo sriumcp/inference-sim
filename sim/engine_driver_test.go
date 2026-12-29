@@ -292,11 +292,9 @@ func TestEngineDriver_SameInstantArrivalsShareOneBatch(t *testing.T) {
 	}
 }
 
-// Each ITL entry is the step's advance since the request's last emitting step plus the output
-// processing of the tokens it emits, as the driver records it (sim/engine_driver.go: the step's
-// advance + NumNewTokens x OutputTokenProcessingTime); TTFT carries the first token's own output
-// processing.
-func TestEngineDriver_ITLIncludesOutputProcessingAsTheCompatibilityEngine(t *testing.T) {
+// The output processor runs beside the engine: the client has each token the same time after its step. TTFT carries that
+// time, no gap between tokens does, and it does not add up over a response.
+func TestEngineDriver_OutputProcessingDelaysAResponseOnce(t *testing.T) {
 	eng, err := enginetest.NewFIFO(enginetest.FIFOConfig{MaxRunning: 4, TokenBudget: 64, StepBaseUs: 100, StepPerTokenUs: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -309,16 +307,16 @@ func TestEngineDriver_ITLIncludesOutputProcessingAsTheCompatibilityEngine(t *tes
 	if req.FirstTokenTime != 115 {
 		t.Errorf("FirstTokenTime = %d, want 115", req.FirstTokenTime)
 	}
-	// Three decode steps of 101 us, each emitting one token with 5 us of output processing.
+	// Three decode steps of 101 us, each emitting one token.
 	if len(req.ITL) != 3 {
 		t.Fatalf("ITL entries = %d, want 3", len(req.ITL))
 	}
 	for i, v := range req.ITL {
-		if v != 106 {
-			t.Errorf("ITL[%d] = %d, want 106 (101 us step + 5 us output processing)", i, v)
+		if v != 101 {
+			t.Errorf("ITL[%d] = %d, want the step's 101", i, v)
 		}
 	}
-	if got, want := d.Metrics.RequestE2Es["r0"], float64(115+3*106); got != want {
+	if got, want := d.Metrics.RequestE2Es["r0"], float64(115+3*101); got != want {
 		t.Errorf("E2E = %v, want %v", got, want)
 	}
 }
