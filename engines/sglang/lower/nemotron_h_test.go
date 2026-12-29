@@ -217,6 +217,10 @@ func TestNemotronSuperMTPStatesItsDrafterAndTheStateCommit(t *testing.T) {
 			t.Errorf("the drafter has no %s entry: %v", r, roles)
 		}
 	}
+	// eh_proj gathers a row of every token its pass runs, the head one of every request
+	if roles[plan.RoleAllGather] != 1 || roles[plan.RoleLogitsGather] != 1 {
+		t.Errorf("the drafter gathers %d token rows and %d of logits, want one each", roles[plan.RoleAllGather], roles[plan.RoleLogitsGather])
+	}
 	if roles[plan.RoleFinalNorm] < 2 || roles[plan.RoleMamba2Core] != 0 {
 		t.Errorf("the drafter's norms %d and Mamba2 mixers %d, want the two start norms and none", roles[plan.RoleFinalNorm], roles[plan.RoleMamba2Core])
 	}

@@ -43,6 +43,7 @@ import (
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/gate"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/gdn"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/linear"
+	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/mamba2"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/misc"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/mla"
 	_ "github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward/qknorm"

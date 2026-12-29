@@ -73,7 +73,7 @@ var (
 var allRows = []forwardRow{rowCublas, rowInductor, rowKVWrite, rowFA3, rowOAIMoE, rowTRTLLMMoE, rowMarlinMoE, rowARNorm, rowCustomAR,
 	rowEmbedding, rowGather, rowTritonEW, rowMoERouting, rowActAndMul, rowAten, rowLamportQK, rowFP32Router,
 	rowCuteDSLLinear, rowFISampler, rowTritonMoE, rowTileLang, rowDeepGEMM, rowFlashMLA, rowAttnAux, rowHumming, rowFICutlassMoE,
-	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA, rowTRTAttn, rowFA4Cute, rowMarlinLinear, rowDeepGEMMMoE, rowRMSNorm, rowLamportGather, rowLamportScatter, rowTritonAttn, rowTritonGEMM}
+	rowTritonRecur, rowFIGDN, rowGemmaNorm, rowXQA, rowTRTAttn, rowFA4Cute, rowMarlinLinear, rowDeepGEMMMoE, rowRMSNorm, rowLamportGather, rowLamportScatter, rowTritonAttn, rowTritonGEMM, rowFICuteDSLMoE}
 
 // Host-action counts of the serve loop at 3b3ffc97, each one framework action (t_pyop), as the pin
 // recipe counts them (step/recipes/vllm-0.35.0.py:1160 HOST_COUNTS; step/shared.py:309
@@ -189,6 +189,12 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 			return err
 		}
 		layer, pieces = glm5.layer, glm5.pieces(g)
+	case nemotronHArchitecture:
+		var err error
+		if layer, err = nemotronHLayer(p, g, eng, arch, tp, ep, len(g.Stack.Expand())); err != nil {
+			return err
+		}
+		pieces = nemotronHPieces(g)
 	default:
 		return nil
 	}
@@ -314,6 +320,9 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		}
 		if g.Global.Architecture == enginefacts.ArchDeepseekV41 {
 			context, drafter = func() error { return dsv41DraftContext(f, p, g) }, func() error { return dsv41Drafter(f, p, g) }
+		}
+		if g.Global.Architecture == nemotronHArchitecture && draft == nil {
+			context, drafter = func() error { return nemotronHDraftContext(f, p, g) }, func() error { return nemotronHDrafter(f, g) }
 		}
 		if err := context(); err != nil {
 			return err

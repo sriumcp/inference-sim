@@ -252,7 +252,7 @@ func (n *nemotronH) drafter(g *model.Graph, kinds map[string]*model.LayerKind, h
 	entry(0, plan.RoleTokenStream, rowAt, plan.PrimitiveShape{N: 2 * H, K: 4 * H, M: 4 * H, Heads: 1}, false)
 	entry(0, plan.RoleLinear, rowCublas, plan.PrimitiveShape{N: H / tp, K: 2 * H, Format: bf16Format}, false)
 	if tp > 1 {
-		entry(0, plan.RoleLogitsGather, rowGather, plan.PrimitiveShape{N: H}, true) // eh_proj's gathered output
+		entry(0, plan.RoleAllGather, rowGather, plan.PrimitiveShape{N: H}, true) // eh_proj's gathered output, a row a token
 	}
 	for i, id := range ids {
 		kind := kinds[id]

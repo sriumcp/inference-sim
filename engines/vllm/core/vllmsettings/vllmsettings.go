@@ -26,8 +26,10 @@ type Settings struct {
 	Quantization    string
 	CacheDType      string
 	MambaCacheDType string
-	MambaCacheMode  string
-	MoEBackend      string
+	// MambaSSMCacheDType is mamba_ssm_cache_dtype as stated: the recurrent state's, beside MambaCacheDType, the convolution's.
+	MambaSSMCacheDType string
+	MambaCacheMode     string
+	MoEBackend         string
 	// VLLMBuild is the named vLLM build the pool runs (engineconfig.LookupBuild); empty is the pin.
 	VLLMBuild string
 	// DraftKVPool is draft_kv_pool (vllm/config/cache.py:418@6cec31a2), build pr-72024 only: the
@@ -292,6 +294,7 @@ func Of(e engineconfig.Engine) Settings {
 		Quantization:             e.Quantization,
 		CacheDType:               e.CacheDType,
 		MambaCacheDType:          e.MambaCacheDType,
+		MambaSSMCacheDType:       e.MambaSSMCacheDType,
 		MambaCacheMode:           e.MambaCacheMode,
 		MoEBackend:               e.MoEBackend,
 		VLLMBuild:                e.VLLMBuild,
