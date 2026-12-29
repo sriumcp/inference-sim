@@ -1,3 +1,5 @@
+// Original to blis-sglang. EXPERIMENTAL (substrate/registry/experiments/invariance/DESIGN_R4.md §2, Layer 4).
+
 package dispatch
 
 import (

@@ -14,9 +14,9 @@ import (
 // writes the gate's scores in fp32. It has two forms: one on the CUDA cores and one on mma.sync.
 const (
 	// KernelTinyCores: a block reads Tile[0] experts' weights whole, a sixteenth of K a thread, and up to Tile[1] token rows.
-	KernelTinyCores facts.KernelID = 190
+	KernelTinyCores facts.KernelID = 195
 	// KernelTinyTensor: Tile[0] blocks of a cluster and Warps warps of each share K for 16 experts and up to Tile[1] token rows.
-	KernelTinyTensor facts.KernelID = 191
+	KernelTinyTensor facts.KernelID = 196
 )
 
 // FlagTiny marks a gate on that product, and FlagTinyTensor one whose release has both forms.
