@@ -17,7 +17,7 @@ type tiled struct {
 	flops             float64
 	num, den          int64
 	pad               int64    // rows the tensor core computes where a tile has fewer (0: the tile's own)
-	in                [2]int64 // the rows and columns the operands have, which a tile can hang over
+	in                [2]int64 // the rows and columns the operands have; a tile is as wide as its columns at most
 	static            bool     // the grid is the tiles: every tile starts a block (else the SMs' blocks take tile after tile)
 	paired            bool     // two CTAs compute the tile's columns together, and each reads half of them
 	slices            int64    // the blocks that share a tile's depth, where it is split (else 0)
@@ -40,7 +40,10 @@ func (t *tiled) clocks(k, sms int64) (c tiledClocks) {
 	if t.paired {
 		cols = motifs.Cdiv(cols, 2)
 	}
-	c.load = float64((min(t.rows, t.in[0])+cols)*tiledDepth*t.num) / float64(t.den)
+	// The copy engine works through a tile's every row, those below the operand's last included ("smaller block M can avoid
+	// TMA L2 OOB bound", DeepGEMM csrc/jit_kernels/heuristics/sm100.hpp:63@a6b593d2): a product of 128-row tiles takes as
+	// long for 1 row as for 128, and its time grows with the depth at this rate.
+	c.load = float64((t.rows+cols)*tiledDepth*t.num) / float64(t.den)
 	c.body = c.steps * max(float64(2*max(t.rows, t.pad)*t.cols*tiledDepth)/t.flops, c.load/trtform.SharedBytes, t.step)
 	area := float64(t.rows * t.cols)
 	c.tail = c.waves * max(area*trtform.TileElement, t.tail)
@@ -55,7 +58,7 @@ func (t *tiled) work(m, n, k int64, env *motif.Env, s *motif.Shape) motif.Work {
 	w := motif.NewWork()
 	w.Grid, w.Units, w.Occ, w.Graph = float64(sms), float64(sms), 1, motifs.Graph(s)
 	w.Clocks = c.body
-	w.Load, w.Fetches = c.steps*c.load, c.steps // the copy engine fills what lies outside an operand without fetching it
+	w.Load, w.Fetches = c.steps*c.load, c.steps
 	w.Tail = c.tail
 	if t.static {
 		// A wave is a block an SM: it is launched, fetches its arguments and first tile, and writes its last.
