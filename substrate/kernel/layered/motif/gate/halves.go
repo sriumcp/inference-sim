@@ -12,7 +12,7 @@ import (
 
 // KernelHalves is HPC-Ops's gemm_bf16xfp32 (src/gemm/sm90/gemm_bf16xfp32.cu@ab1a4027): a bf16 by fp32 product on compute
 // capability 9 whose weight is stored as two bf16 halves, one matrix instruction for each.
-const KernelHalves facts.KernelID = 242
+const KernelHalves facts.KernelID = 245
 
 // halvesPerProduct is its products of a weight element.
 const halvesPerProduct int64 = 2

@@ -13,7 +13,7 @@ import (
 
 // KernelRowTopK is torch.topk over short rows: gatherTopK (aten/src/ATen/native/cuda/TensorTopK.cu sbtopk@pytorch v2.14.1),
 // which a CUDA build runs at every size (TensorTopK.cpp should_use_sort).
-const KernelRowTopK facts.KernelID = 241
+const KernelRowTopK facts.KernelID = 244
 
 // One block of up to 1024 threads takes a row. radixSelect (SortingRadixSelect.cuh) narrows the k-th score two bits a pass, each
 // pass reading the whole row and counting four digits by warp votes between three barriers, until one score is left: the sign
