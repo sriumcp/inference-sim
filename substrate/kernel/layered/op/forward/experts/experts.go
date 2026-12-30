@@ -41,6 +41,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	mm "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/moe"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
@@ -186,7 +187,7 @@ func alikePicks(l *plan.LoweredLayer, k, e, ep int64) int64 {
 	case l.Shape.Heads&shapeflag.AlikeFirst != 0:
 		return 1000 * min(k, e/ep)
 	case l.Shape.Heads&shapeflag.AlikeByBias != 0:
-		return int64(math.Round(1000 * mm.MostPicks(e, e/ep, k)))
+		return int64(math.Round(mm.MostPicks(e, e/ep, k) / motifs.Ratio(1, 1000)))
 	}
 	return 0
 }

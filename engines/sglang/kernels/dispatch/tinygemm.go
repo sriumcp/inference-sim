@@ -8,6 +8,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/gate"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
 // tinyMostRows is the token rows of a block of tiny_gemm.py's form on the CUDA cores (_SIMT_MAX_M_TILE).
@@ -19,8 +20,8 @@ func tinyGEMM(q *dispatch.Query) dispatch.KernelChoice {
 	m, n, k, sms := max(q.Desc.Shape.M, 1), q.Desc.Shape.N, q.Desc.Shape.K, int64(q.Ctx.SMs)
 	outs := tinyOutputs(n, k, sms)
 	if q.Desc.Shape.Flags&gate.FlagTinyTensor != 0 && n%gate.TinyTileN == 0 && k%tinyChunk == 0 {
-		row := float64(k*(4+outs)) / 128
-		if m >= max(2, int64(math.RoundToEven(1+gate.TinyReduction/row))) {
+		row := motifs.Ratio(k*(4+outs), 128)
+		if m >= max(2, int64(math.RoundToEven(1+motifs.Ratio(gate.TinyReduction, 1)/row))) {
 			cluster, warps := tinySplit(n, k, sms)
 			tiles := int64(4)
 			if most := cdiv(k/tinyChunk, cluster*warps); most*2*16*2 <= 128 {

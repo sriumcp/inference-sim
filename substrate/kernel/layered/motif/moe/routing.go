@@ -7,6 +7,7 @@ import (
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 )
 
 // Routing is what a step's routing does to its experts under uniform routing: each of T tokens
@@ -141,7 +142,7 @@ func (r Routing) crowded() (free Routing, a int64, picks float64, ok bool) {
 	if a == 0 || r.Picks <= 0 || r.Balanced || r.local() >= r.E {
 		return r, 0, 0, false
 	}
-	picks = float64(r.Picks) / 1000
+	picks = motifs.Ratio(r.Picks, 1000)
 	free = r
 	free.T, free.A, free.Picks, free.Busy = n, 0, 0, 0
 	if r.Busy > r.T { // the busiest rank's rows were stated over every token alike

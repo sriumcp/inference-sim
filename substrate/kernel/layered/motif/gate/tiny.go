@@ -32,9 +32,11 @@ const (
 
 	// TinyTileN and TinyTileM are the experts and the token rows of the tensor form's work tile (mma.cuh MMATrait).
 	TinyTileN, TinyTileM = 16, 8
-	// TinyReduction is the SM clocks of the tensor form's sum over its cluster, as its authors state it
-	// (tiny_gemm.py _MMA_FIXED_CYCLES).
+	// TinyReduction is the SM clocks SGLang's choice between the forms charges the tensor form's sum (tiny_gemm.py
+	// _MMA_FIXED_CYCLES). It decides which form runs and prices nothing.
 	TinyReduction = 300
+	// tinySum is the waits of the tensor form's sum over warps, or over blocks: a barrier and a read of the others' parts.
+	tinySum = 2
 )
 
 func tiny(s *motif.Shape, inst facts.Instance) (m, n, k int64, err error) {
@@ -92,8 +94,11 @@ func TinyTensor(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Kernel
 	w.HBM = float64((m*k+n*k)*bf16 + m*n*fp32)
 	w.L2 = w.Grid*float64((r+TinyTileN)*k*bf16)/float64(cluster) + float64(m*n*fp32)
 	w.Dep = 1
-	if cluster > 1 || warps > 1 {
-		w.UClocks = TinyReduction
+	if warps > 1 {
+		w.UChain += tinySum
+	}
+	if cluster > 1 {
+		w.UChain += tinySum
 	}
 	return append(dst, w), nil
 }

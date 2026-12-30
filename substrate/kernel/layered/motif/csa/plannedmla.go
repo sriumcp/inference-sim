@@ -76,9 +76,9 @@ func PlannedMLA(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFac
 	w.Grid = float64(pair * min(all, clusters))
 	w.Units = w.Grid
 	load := float64(blocks)
-	w.TCBF16 = load * float64(2*fmlaBlock*fmlaBlock*(dqk+fmlaDV))
-	w.CC = load * float64(fmlaBlock*fmlaBlock*fmlaDecodeCC)
-	w.SFU = load * float64(fmlaBlock*fmlaBlock)
+	w.TCBF16 = float64(blocks * 2 * fmlaBlock * fmlaBlock * (dqk + fmlaDV))
+	w.CC = float64(blocks * fmlaBlock * fmlaBlock * fmlaDecodeCC)
+	w.SFU = float64(blocks * fmlaBlock * fmlaBlock)
 	w.ILP = float64(dqk+fmlaDV) / float64(dqk+fmlaDV/2)
 	w.UChain = load + float64(works) // the pipelines drain between two works
 	gathered := tiles * keys * record

@@ -120,10 +120,10 @@ func FIGroupedNVFP4(inst facts.Instance, s motif.Shape, _ motif.Load, _ facts.Ke
 	p := fiFP4At(&c, &s, rows, cols, inst.Algo == AlgoSwapAB, int64(env.SMs))
 	w := motif.NewWork()
 	w.Grid, w.Units, w.Graph, w.Linked = p.wide, p.wide, g, g != 0
-	w.Dep = 2 // the group's extents and pointers, then its first tile
+	w.Dep = motifs.Ratio(2, 1) // the group's extents and pointers, then its first tile
 	w.Tiles, w.Clocks, w.Load, w.Tail, w.TailTrips = p.deep, p.stream, p.load, p.tail, 1
 	n, k := f64(s.N), f64(s.K)
-	w.HBM = c.nAct*fp4Bytes(n*k) + c.pairs*(fp4Bytes(k)+n*bf16) // L2's traffic is each block's Load
+	w.HBM = c.nAct*fp4Bytes(n*k) + c.pairs*(fp4Bytes(k)+f64(s.N*bf16)) // L2's traffic is each block's Load
 	w.Products = p.flops * trtform.ProductFlops / trtform.FP4Flops
 	return append(dst, w), nil
 }

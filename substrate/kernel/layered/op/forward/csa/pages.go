@@ -15,6 +15,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
 	mcsa "github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/csa"
+	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
@@ -42,7 +43,7 @@ const (
 
 // unionGrowth is how the union of the selections of g adjacent rows of a request grows: g to this power, which FlashInfer
 // states of real indexer top-k (prims_ts/_q_token_kv_block_sparse_policy.py:255-259@v0.7.6.post1).
-var unionGrowth = 0.48
+var unionGrowth = motifs.Ratio(48, 100)
 
 // union is the distinct tokens rows adjacent rows of a request select, k each of the length tokens they may read.
 func union(rows, k, length int64) int64 {

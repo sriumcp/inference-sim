@@ -168,13 +168,14 @@ func grouped(o *forward.Lowerer, l *plan.LoweredLayer, b, rows, keys, longest, g
 // lengths is a step's requests in order of their keys, by the share of them that comes before: upTo is the keys of that share
 // over all the requests, at the keys of the one there. Their mean and their longest are the step's.
 func lengths(mean, longest float64) (upTo, at func(float64) float64) {
-	if longest > 2*mean {
+	if longest > mean+mean {
 		a := longest/mean - 1
 		return func(x float64) float64 { return mean * math.Pow(x, a+1) }, func(x float64) float64 { return longest * math.Pow(x, a) }
 	}
-	rise := 2 * max(longest-mean, 0)
-	least := mean - rise/2
-	return func(x float64) float64 { return x * (least + rise*x/2) }, func(x float64) float64 { return least + rise*x }
+	over := max(longest-mean, 0)
+	rise := over + over
+	least := mean - over
+	return func(x float64) float64 { return x * (least + over*x) }, func(x float64) float64 { return least + rise*x }
 }
 
 func mean(sum, n int64) int64 { return int64(math.RoundToEven(float64(sum) / float64(n))) }

@@ -37,13 +37,14 @@ func TopKSampled(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 	if rows <= 0 || k <= 0 || !(l > 0) {
 		return dst, fmt.Errorf("sampled top-k: rows %d, top-k %d, length %g", rows, k, l)
 	}
+	var scoreOps, candidateOps, factor, least, bins, trips, width int64 = sampledScoreOps, sampledCandidateOps, sampledFactor, sampledLeast, sampledBins, sampledTrips, fp32Bytes
 	w := motif.NewWork()
-	units := float64(rows * parts)
-	w.Grid, w.Units = units, units
+	programs := rows * parts
+	w.Grid, w.Units = float64(programs), float64(programs)
 	switch {
-	case units <= sampledFewRows:
+	case programs <= sampledFewRows:
 		w.Occ = 1
-	case units <= sampledMidRows:
+	case programs <= sampledMidRows:
 		w.Occ = 2
 	default:
 		w.Occ = 4
@@ -53,12 +54,12 @@ func TopKSampled(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFa
 		w.CC, w.HBM, w.L2, w.Dep = float64(k), out, out, 1
 	} else {
 		aim := float64(k * sampledAimNum / sampledAimDen)
-		sample := math.Min(math.Max(sampledFactor*l/aim, sampledLeast), l)
-		each := ((l+sample)*sampledScoreOps + math.Min(l, aim)*sampledCandidateOps) / float64(parts)
-		w.CC = each + sampledBins*sampledTrips
-		w.HBM = float64(rows)*l*fp32Bytes + out
-		w.L2 = w.HBM + float64(rows)*sample*fp32Bytes
-		w.Dep = sampledTrips
+		sample := math.Min(math.Max(float64(factor)*l/aim, float64(least)), l)
+		each := ((l+sample)*float64(scoreOps) + math.Min(l, aim)*float64(candidateOps)) / float64(parts)
+		w.CC = each + float64(bins*trips)
+		w.HBM = float64(rows*width)*l + out
+		w.L2 = w.HBM + float64(rows*width)*sample
+		w.Dep = float64(trips)
 	}
 	w.Graph = motifs.Graph(&s)
 	return append(dst, w), nil
