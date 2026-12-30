@@ -11,6 +11,7 @@ import (
 	"fmt"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"github.com/inference-sim/inference-sim/substrate/contracts/enginefacts"
 	"github.com/inference-sim/inference-sim/substrate/contracts/spec/model"
 
@@ -286,6 +287,10 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 		f.head(last, V)
 	}
 	entry(last, plan.RolePrepareInputs, rowTritonEW, plan.PrimitiveShape{}, false, true)
+	proposes := p.Drafts.Enabled() && g.Global.Architecture != enginefacts.ArchDeepseekV41 // V4.1 has a proposer of its own
+	if proposes {
+		entry(last, plan.RoleSpeculativeGlue, rowTritonEW, plan.PrimitiveShape{N: V, M: shapeflag.GlueVerify}, false, true)
+	}
 	if err != nil {
 		return err
 	}
@@ -328,6 +333,15 @@ func lowerForward(p *plan.PoolPlan, g *model.Graph, eng vllmsettings.Settings, t
 			return err
 		}
 		into = &p.DraftLayers
+		row := 2 * H // the hidden states a row brings the drafter
+		if draft == nil {
+			if n := roleNode(kindOf(g, g.Speculator.Stack.Expand()[0]), "hc_attn_fn"); n != nil {
+				row = 2 * n.K
+			}
+		}
+		if proposes {
+			entry(0, plan.RoleSpeculativeGlue, rowTritonEW, plan.PrimitiveShape{N: V, K: row, M: shapeflag.GlueDraft}, false, true)
+		}
 		if err := drafter(); err != nil {
 			return err
 		}

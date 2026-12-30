@@ -12,6 +12,7 @@ import (
 	"math"
 
 	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan"
+	"github.com/inference-sim/inference-sim/substrate/contracts/engine/plan/shapeflag"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/dispatch"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/facts"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif"
@@ -181,6 +182,74 @@ func prepareInputs(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst [
 		ew(id, bt, bt*fp32, bt*fp32, 1, 0, 0)), nil
 }
 
+// speculativeGlue is plan.RoleSpeculativeGlue under asynchronous scheduling and greedy sampling, one eager launch after another
+// (vLLM v0.25.1; the same calls from v0.20.0 to v0.27.0):
+//
+//   - a verify (v1/worker/gpu_model_runner.py): the last step's token and drafts are on the device, so their places are uploaded
+//     and the ids gathered and scattered in (_prepare_input_ids), the positions follow the accepted counts
+//     (_prepare_inputs), the logits' indices are uploaded and the drafts read back out (_calc_spec_decode_metadata). The
+//     rejection sampler (v1/sample/rejection_sampler.py) splits the logits, samples the two parts apart and accepts;
+//   - the drafter's passes (v1/spec_decode/llm_base_proposer.py propose): the first takes the accepted token, shifts the ids and
+//     copies positions, hidden rows and slots into the proposer's buffers, then picks each request's row; a later one steps
+//     its buffers on.
+func speculativeGlue(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []op.Problem) ([]op.Problem, error) {
+	b, t, v, id := int64(c.Requests), int64(c.Tokens), int64(l.Shape.N), o.Row(l)
+	upload := func(n int64) {
+		var p op.Problem
+		p.Row, p.Desc = id, dispatch.ProblemDesc{Kind: dispatch.ProblemCopy, Shape: motif.Shape{M: n}}
+		dst = append(dst, p)
+	}
+	kernel := func(launches int, elems, width int64) { // each reads and writes elems values of width bytes
+		for range launches {
+			dst = append(dst, ew(id, elems, elems*width, elems*width, 1, 0, 0))
+		}
+	}
+	switch l.Shape.M {
+	case shapeflag.GlueVerify:
+		rows := int64(c.SampledRows)
+		drafts := rows - b
+		if drafts <= 0 { // a prompt chunk, or a step whose requests had no drafts yet
+			return dst, nil
+		}
+		upload(b * i64) // the last tokens' places, here and in the last step
+		upload(b * i64)
+		kernel(2, b, i64)
+		upload(drafts * i64) // the drafts'
+		upload(drafts * i64)
+		kernel(3, drafts, i64)
+		upload(b * i64) // the positions
+		upload(b * i64)
+		upload(t * i64)
+		kernel(1, t, i64)
+		for _, n := range [5]int64{b, b, rows, drafts, b} { // the logits' indices and the counts before each request
+			upload(n * i64)
+		}
+		kernel(1, rows, i64)
+		kernel(2, drafts, i64)
+		dst = append(dst, ew(id, b*v, b*v*bf16, b*v*bf16, 1, 0, 0), ew(id, drafts*v, drafts*v*bf16, drafts*v*bf16, 1, 0, 0)) // the split
+		dst = append(dst, ew(id, drafts*v, drafts*v*fp32, drafts*v*fp32, 1, 0, 0))                                           // the clone
+		kernel(2, b, i64)                                                                                                    // the second part's cast and argmax, whose rows the sampler's entry already counts
+		kernel(2, rows, i64)                                                                                                 // the output's fill, and the acceptance
+	case shapeflag.GlueDraft:
+		k := int64(l.Shape.K)
+		if c.Pass > 1 {
+			kernel(3, b, i64) // the ids' cast and copy, and the kernel that steps positions, slots and lengths
+			return dst, nil
+		}
+		upload(b * i64)
+		kernel(2, b, i64) // the accepted token and the rejected count
+		kernel(1, t, i64) // the ids moved by one, and the accepted token put behind them
+		kernel(1, b, i64)
+		kernel(2, t, i64)                                                                           // positions and slots
+		kernel(2, b, i64)                                                                           // the slots' padding, and the lengths less what was rejected
+		dst = append(dst, ew(id, b*k/bf16, b*k, b*k, 1, 0, 0), ew(id, b*k/bf16, b*k, b*k, 1, 0, 0)) // each request's row, for the head and the next pass
+		kernel(2, b, i64)                                                                           // its position, and the drafts stacked
+	default:
+		return dst, fmt.Errorf("layer 5 (operators): speculative glue entry names no side of the step (%d)", l.Shape.M)
+	}
+	return dst, nil
+}
+
 // h2dPerRequest is the staged input bytes per request; blockTableRows the block-table entries
 // gathered per request (guessed; step/recipes/vllm-0.35.0.py:1093,1097).
 const (
@@ -253,4 +322,5 @@ func init() {
 	forward.RegisterRole(plan.RoleSampler, forward.Role{Counts: sampler})
 	forward.RegisterRole(plan.RoleGreedySampler, forward.Role{Counts: greedySampler})
 	forward.RegisterRole(plan.RolePrepareInputs, forward.Role{Counts: prepareInputs})
+	forward.RegisterRole(plan.RoleSpeculativeGlue, forward.Role{Counts: speculativeGlue})
 }

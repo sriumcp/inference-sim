@@ -372,3 +372,10 @@ const (
 	SchedulesFlashMLA   = 1
 	SchedulesFlashInfer = 2
 )
+
+// GlueVerify and GlueDraft are the Shape.M of a plan.RoleSpeculativeGlue entry: the target's step that verifies drafts, and the
+// drafter's passes.
+const (
+	GlueVerify = 1
+	GlueDraft  = 2
+)

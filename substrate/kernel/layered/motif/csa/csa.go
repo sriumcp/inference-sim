@@ -586,10 +586,25 @@ func PagedMQASched(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.Kernel
 	return one(&s, s.M*20+1000, s.M*8+int64(env.SMs)*8, 3, dst), nil
 }
 
-// FMLAPlanner (FlashMLA get_mla_metadata; one CTA). Shape: M decode rows; FlagGraph.
+// FMLAPlanner (FlashMLA get_mla_metadata_kernel, smxx/decode/get_decoding_sched_meta/get_decoding_sched_meta.cu; one CTA). One thread cuts
+// the rows into a partition an SM, one partition after another, so the launch takes the clocks of that loop and no unit shares them.
+// Shape: M decode rows; FlagGraph.
 func FMLAPlanner(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, env *motif.Env, dst []motif.Work) ([]motif.Work, error) {
-	return one(&s, s.M*20+1000, s.M*16+int64(env.SMs)*32, 3, dst), nil
+	p := plannerClocks[0]
+	if major, ok := env.Chip.CapabilityMajor(); ok && major == 10 {
+		p = plannerClocks[1]
+	}
+	w := motif.NewWork()
+	w.Grid, w.Units = 1, 1
+	w.Clocks = float64(int64(env.SMs)*p.partition + s.M*p.row)
+	w.HBM = float64(s.M*16 + int64(env.SMs)*32)
+	w.L2, w.Dep, w.Graph = w.HBM, 3, motifs.Graph(&s)
+	return append(dst, w), nil
 }
+
+// plannerClocks is the loop's clocks for a partition and for a row that ends in it, on compute capability 9.0 and 10.0: the stall counts
+// of the compiled loop (vLLM 0.25.0's _flashmla_C.abi3.so), a read of shared memory ready 19 clocks after its issue (Jia et al. 2018).
+var plannerClocks = [2]struct{ partition, row int64 }{{419, 73}, {436, 78}}
 
 // PrefillMeta (the prefill attention metadata; one CTA). Shape: M prefill requests; FlagGraph.
 func PrefillMeta(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts, _ *motif.Env, dst []motif.Work) ([]motif.Work, error) {

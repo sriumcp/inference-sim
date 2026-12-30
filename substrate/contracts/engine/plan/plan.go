@@ -1244,7 +1244,7 @@ var ForwardRoles = []string{
 	RoleMamba2Core, RoleMamba2Norm, RoleMamba2Commit,
 	RoleDSAIndexer, RoleDSAAttention, RoleBlockSparseAttention,
 	RoleTokenIndex, RoleTokenAttention, RoleTokenSchedule, RoleReduceScatter,
-	RoleRowGEMM, RoleHostGather, RolePooledIndex, RoleSelectedAttention,
+	RoleRowGEMM, RoleHostGather, RolePooledIndex, RoleSelectedAttention, RoleSpeculativeGlue,
 }
 
 // The Forward roles.
@@ -1262,14 +1262,17 @@ const (
 	RoleLogitsGather  = "logits_gather"  // the logits all-gather across tensor-parallel ranks
 	RoleSampler       = "sampler"        // the sampler's device kernels
 	RolePrepareInputs = "prepare_inputs" // the step's input preparation kernels
-	RoleHost          = "host"           // the step's host actions outside any launch (plan.HostActions)
-	RoleQKNorm        = "qk_norm"        // an RMSNorm over the full q and k width across tensor-parallel ranks
-	RoleGateFP32      = "gate_fp32"      // a routed MoE layer's gate GEMM over fp32 weights (tiered kernels)
-	RoleNormQuant     = "norm_quant"     // residual add + RMSNorm fused with the next linear's per-token fp8 quantization (Shape.N hidden)
-	RoleQKVNormRope   = "qkv_norm_rope"  // q/k/v RMSNorm and rotary in one compiled pass (Shape heads, K the rotary dims, Dtype the query's)
-	RoleActMulQuant   = "act_mul_quant"  // gated activation times up, per-token fp8 quantized (Shape.N the intermediate width)
-	RoleActQuant      = "act_quant"      // a standalone per-token fp8 activation quantization (Shape.K the row width)
-	RoleLogitSoftcap  = "logit_softcap"  // the logits' soft cap (div, tanh, mul) over the sampled rows (Shape.N the vocabulary)
+	// RoleSpeculativeGlue is the small launches a speculative step makes around its passes, beyond RolePrepareInputs and the
+	// samplers: Shape.M says which (shapeflag.GlueVerify, GlueDraft), N is the vocabulary, K the bytes of a row the drafter takes.
+	RoleSpeculativeGlue = "speculative_glue"
+	RoleHost            = "host"          // the step's host actions outside any launch (plan.HostActions)
+	RoleQKNorm          = "qk_norm"       // an RMSNorm over the full q and k width across tensor-parallel ranks
+	RoleGateFP32        = "gate_fp32"     // a routed MoE layer's gate GEMM over fp32 weights (tiered kernels)
+	RoleNormQuant       = "norm_quant"    // residual add + RMSNorm fused with the next linear's per-token fp8 quantization (Shape.N hidden)
+	RoleQKVNormRope     = "qkv_norm_rope" // q/k/v RMSNorm and rotary in one compiled pass (Shape heads, K the rotary dims, Dtype the query's)
+	RoleActMulQuant     = "act_mul_quant" // gated activation times up, per-token fp8 quantized (Shape.N the intermediate width)
+	RoleActQuant        = "act_quant"     // a standalone per-token fp8 activation quantization (Shape.K the row width)
+	RoleLogitSoftcap    = "logit_softcap" // the logits' soft cap (div, tanh, mul) over the sampled rows (Shape.N the vocabulary)
 	// The compressed sparse attention and hyper-connection family (DeepSeek-V4's forward).
 	RoleHyperConn     = "hyper_conn"     // a hyper-connection mix before a sub-block (pre or post+pre)
 	RoleHyperHead     = "hyper_head"     // the hyper-connection stream's expansion and final head mix, once a step
