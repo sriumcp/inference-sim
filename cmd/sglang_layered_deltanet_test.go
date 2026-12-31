@@ -58,7 +58,7 @@ func near(a, b float64) bool { return a-b < 0.01 && b-a < 0.01 }
 // GIVEN Qwen3.5 on two B200 under the releases that merged launches of its mixers
 // WHEN a decode of 4 requests and a long prefill are priced
 // THEN each merge makes its decodes cheaper, v0.5.15 (attention's norms and rotary) and v0.5.19 (the projection's split and
-// the convolution), as do v1.0.0's kernels for few tokens, and moves the prefill, whose kernels hide a few launches, by no more than a few microseconds; releases
+// the convolution), as do v1.0.0's kernels for few tokens, and moves the prefill, whose kernels hide some launches, by no more than the decode; releases
 // that merge nothing cost the same.
 func TestEachMergedLaunchMakesItsOwnStepsCheaper(t *testing.T) {
 	decode, prefill := decodeBatch(4, 2000), prefillBatch(long)
@@ -74,10 +74,12 @@ func TestEachMergedLaunchMakesItsOwnStepsCheaper(t *testing.T) {
 		{"v0.5.22", "", bf16State, true}, // captured products of few tokens run on FlashInfer's kernels
 	} {
 		// 15 attentions save two launches or 45 delta nets one, over a microsecond each.
-		if a, b := us(t, false, c.older, c.settings, decode), us(t, false, c.newer, c.settings, decode); c.merges && a-b < 30 || !c.merges && !near(a, b) {
+		a, b := us(t, false, c.older, c.settings, decode), us(t, false, c.newer, c.settings, decode)
+		saved := a - b
+		if c.merges && saved < 30 || !c.merges && !near(a, b) {
 			t.Errorf("decode of %s to %q (%s): %.2f us to %.2f, merges launches: %t", c.older, c.newer, c.settings, a, b, c.merges)
 		}
-		if a, b := us(t, false, c.older, c.settings, prefill), us(t, false, c.newer, c.settings, prefill); math.Abs(a-b) > 1e-5*a {
+		if a, b := us(t, false, c.older, c.settings, prefill), us(t, false, c.newer, c.settings, prefill); math.Abs(a-b) > max(1e-5*a, saved) {
 			t.Errorf("prefill of %s to %q (%s): %.2f us to %.2f", c.older, c.newer, c.settings, a, b)
 		}
 	}

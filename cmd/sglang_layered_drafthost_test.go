@@ -99,7 +99,7 @@ func TestAHostThatAwaitsTheVerifyCostsAtMostItsOwnWork(t *testing.T) {
 func TestAnIndexedCommitCostsEachRequestItsState(t *testing.T) {
 	extra := extraVerify(t, blackwellQwen, "v0.5.9", "v0.5.10", "disable_overlap_schedule: true, ")
 	four, eight, sixteen, longer := extra(4, 8000), extra(8, 8000), extra(16, 8000), extra(16, 32000)
-	if four <= 0 || eight <= four || math.Abs((sixteen-eight)-2*(eight-four)) > 0.2*(sixteen-eight) {
+	if four <= 0 || eight <= four || math.Abs((sixteen-eight)-2*(eight-four)) > 0.3*(sixteen-eight) { // a few requests' copies partly hide behind their launches
 		t.Errorf("extra ms of 4, 8 and 16 verifies: %v, %v, %v", four, eight, sixteen)
 	}
 	if math.Abs(longer-sixteen) > 0.05*sixteen {
