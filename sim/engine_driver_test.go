@@ -1214,3 +1214,30 @@ func TestEngineDriver_NamesDoNotOrderFirstTokens(t *testing.T) {
 		t.Errorf("first tokens at %v us, and at %v us under other names; want the same times, rising in the order of arrival", got, renamed)
 	}
 }
+
+type adapterPublication struct {
+	*scriptedMetrics
+	names string
+}
+
+func (e *adapterPublication) PublishedLoRA() (string, int64, bool) { return e.names, 80, true }
+
+func TestEngineMetricsAt_UsesCurrentAdapters(t *testing.T) {
+	for _, scrape := range []bool{false, true} {
+		fifo, err := enginetest.NewFIFO(enginetest.FIFOConfig{MaxRunning: 1, TokenBudget: 16, StepBaseUs: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		eng := &adapterPublication{scriptedMetrics: &scriptedMetrics{Engine: fifo, at: 90}, names: "z,a"}
+		d := NewEngineDriver(eng, EngineDriverConfig{Horizon: 1000, ScrapeEngineMetrics: scrape})
+		first := d.EngineMetricsAt(100)
+		if first.AdapterUpdatedAt != 80 || len(first.RunningAdapters) != 2 || first.RunningAdapters[0] != "a" || len(first.WaitingAdapters) != 2 {
+			t.Fatalf("scrape=%t: %v", scrape, first)
+		}
+		eng.names = ""
+		after := d.EngineMetricsAt(100)
+		if after.Seq == first.Seq || len(after.RunningAdapters) != 0 || len(after.WaitingAdapters) != 0 || first.RunningAdapters[1] != "z" {
+			t.Fatalf("scrape=%t: wrong adapter transition %v -> %v", scrape, first, after)
+		}
+	}
+}

@@ -19,7 +19,7 @@ import (
 // spread is the factors' tables of one (a, b), grown to the longest n asked and never changed in place.
 type spread struct{ u, v []float64 }
 
-// spreadKey is the Beta parameters; a model has one.
+// spreadKey is the Beta parameters. A model whose spread grows with a step's tokens has one a token count.
 type spreadKey struct{ a, b float64 }
 
 var (
@@ -37,6 +37,8 @@ func spreadOf(a, b float64, n int64) *spread {
 	if m := spreads.Load(); m != nil {
 		if s := (*m)[k]; s != nil && int64(len(s.u)) > n {
 			return s
+		} else if s == nil && len(*m) >= spreadsMax {
+			return nil // full: asked for every step of a spread that grows, so before the copy below
 		}
 	}
 	if n > spreadMax {

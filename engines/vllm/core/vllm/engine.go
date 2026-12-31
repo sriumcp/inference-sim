@@ -289,6 +289,9 @@ func newEngine(st settings, pricer Pricer) (*Engine, error) {
 			return nil, fmt.Errorf("vllm: %w", err)
 		}
 	}
+	if e.maxLoRAs > 0 {
+		e.metrics.WithLoRA(e.maxLoRAs)
+	}
 	if st.sched.Spec.NumTokens > 0 {
 		// A pool that speculates registers the spec_decode counters (SpecDecodingProm); one that
 		// does not registers none.
@@ -1316,6 +1319,7 @@ func (e *Engine) Finish(id string, _ engine.FinishReason, now engine.Time) error
 	}
 	st.finished = true
 	e.s.Abort([]string{id})
+	e.metrics.ForgetLoRA(id)
 	e.pd.aborted(id)
 	if e.inFlight(id) {
 		// A batch in flight still names it: its entry goes once that batch completes (apply).
