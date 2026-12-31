@@ -157,11 +157,13 @@ func (r Release) layers(u ReleaseUse) (ReleaseSetting, bool) {
 		return build("deepseek_v4_layer", name, "vLLM source by release: model_executor/models/deepseek_v4.py, layers/mhc.py, layers/deepseek_v4_attention.py, layers/fused_moe/utils.py (v0.20.0, v0.21.0, v0.22.0); envs.py VLLM_MOE_SKIP_PADDING (v0.22.0, v0.25.0, v0.26.0, v0.27.0)")
 	case "KimiK25ForConditionalGeneration":
 		if r.Minor >= 20 && r.Minor <= 22 {
-			name = BuildKimiK2v022
-			if r.Minor == 20 {
+			switch r.Minor {
+			case 20:
 				name = BuildKimiK2v020
-			} else if r.Minor == 21 {
+			case 21:
 				name = BuildKimiK2v021
+			default:
+				name = BuildKimiK2v022
 			}
 			return build("tokenizer_library", name, "PyPI: transformers 5.6.0 to 5.10.4 were current when v0.20.0 to v0.22.1 shipped; tokenization_kimi.py encode hands a call with keyword arguments to transformers' own")
 		}

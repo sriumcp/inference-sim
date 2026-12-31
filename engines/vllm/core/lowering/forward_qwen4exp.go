@@ -366,9 +366,9 @@ func (x *qwen4Exp) decoder(i int, kind *model.LayerKind, ngramNext bool) error {
 			}
 		}
 	}
-	x.qwen35.f, x.ep, x.moe = f, f.ep > 1, true
+	x.f, x.ep, x.moe = f, f.ep > 1, true
 	var broken []plan.HostTerm
-	mixer := plan.HostCount{}
+	var mixer plan.HostCount
 	var err error
 	if rec != nil {
 		if mixer, err = x.gdn(i, kind, rec); err != nil {

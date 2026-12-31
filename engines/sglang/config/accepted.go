@@ -424,7 +424,7 @@ func checkAccepted(args *ServerArgs, in Input) error {
 	if !inkling && args.EnableTorchSymmMem {
 		return &NotModelled{Name: "enable_torch_symm_mem", Value: true, Reason: "Resolve models symmetric-memory all-reduces for Inkling only", Issue: refusalIssue("enable_torch_symm_mem", true)}
 	}
-	if args.Fp4GemmRunnerBackend != "auto" && !(inkling && args.Fp4GemmRunnerBackend == "flashinfer_trtllm") && (in.Chip.Capability[0] >= 10 || args.Fp4GemmRunnerBackend != "marlin") {
+	if args.Fp4GemmRunnerBackend != "auto" && (!inkling || args.Fp4GemmRunnerBackend != "flashinfer_trtllm") && (in.Chip.Capability[0] >= 10 || args.Fp4GemmRunnerBackend != "marlin") {
 		return &NotModelled{Name: "fp4_gemm_runner_backend", Value: args.Fp4GemmRunnerBackend,
 			Reason: "Resolve models this backend below compute capability 10 only, where auto selects it", Issue: refusalIssue("fp4_gemm_runner_backend", args.Fp4GemmRunnerBackend)}
 	}

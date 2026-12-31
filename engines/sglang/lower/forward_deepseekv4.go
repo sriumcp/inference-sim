@@ -70,7 +70,7 @@ func lowerDeepseekV4(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chi
 		return refuse("under DSpark on data-parallel ranks that share the vocabulary, whose block logits no rank gathers")
 	case a.KvCacheDtype != "auto" && a.KvCacheDtype != "fp8_e4m3":
 		return refuse("over a %s cache", a.KvCacheDtype)
-	case a.MoeRunnerBackend != map[int]string{9: "marlin", 10: "flashinfer_mxfp4"}[major] && !(mega && a.MoeRunnerBackend == "auto") || a2a != "none" && a2a != "megamoe" || a.Fp8GemmRunnerBackend != "auto":
+	case a.MoeRunnerBackend != map[int]string{9: "marlin", 10: "flashinfer_mxfp4"}[major] && (!mega || a.MoeRunnerBackend != "auto") || a2a != "none" && a2a != "megamoe" || a.Fp8GemmRunnerBackend != "auto":
 		return refuse("on compute capability %d with moe_runner_backend %s, a2a %s, fp8_gemm_runner_backend %s", major, a.MoeRunnerBackend, a2a, a.Fp8GemmRunnerBackend)
 	case p.Graphs.Decode != plan.LaunchGraph || p.Graphs.Other == plan.LaunchGraph:
 		return refuse("with decode graphs %s and prefill graphs %s", p.Graphs.Decode, p.Graphs.Other)

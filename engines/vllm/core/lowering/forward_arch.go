@@ -174,8 +174,7 @@ func gptOssLayer(f *forwardBuilder, i int, kind *model.LayerKind) error {
 			"the OAI Triton, Marlin and Humming kernels only (state moe_backend: marlin, triton or humming)", f.mxfp4)
 	}
 	library := 0
-	switch {
-	case moe == rowOAIMoE:
+	if moe == rowOAIMoE {
 		if f.build.TritonKernels36 {
 			library |= shapeflag.OAIKernels36
 		}

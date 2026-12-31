@@ -88,11 +88,11 @@ func lowerNemotronH(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip
 		return refuse(fmt.Sprintf("on compute capability 10 in SGLang %s, whose code was read at %s alone", rel.Name, blissglang.Upstream.Commit))
 	case a.AttentionBackend == nil || *a.AttentionBackend != on.attention:
 		return refuse("on an attention backend other than " + on.attention)
-	case a.KvCacheDtype != "auto" && a.KvCacheDtype != "bfloat16" && a.KvCacheDtype != "bf16" && !(sm100 && kvFP8[a.KvCacheDtype]):
+	case a.KvCacheDtype != "auto" && a.KvCacheDtype != "bfloat16" && a.KvCacheDtype != "bf16" && (!sm100 || !kvFP8[a.KvCacheDtype]):
 		return refuse("over kv_cache_dtype " + a.KvCacheDtype)
 	case a.PageSize == nil || *a.PageSize != on.page:
 		return refuse(fmt.Sprintf("at a page size other than %d", on.page))
-	case a.Quantization != nil && !(sm100 && *a.Quantization == "modelopt_mixed"):
+	case a.Quantization != nil && (!sm100 || *a.Quantization != "modelopt_mixed"):
 		return refuse("with quantization " + *a.Quantization)
 	case sm100 && (a.Fp8GemmRunnerBackend != "auto" || a.Fp4GemmRunnerBackend != "auto"):
 		return refuse(fmt.Sprintf("with fp8_gemm_runner_backend %s, fp4_gemm_runner_backend %s", a.Fp8GemmRunnerBackend, a.Fp4GemmRunnerBackend))

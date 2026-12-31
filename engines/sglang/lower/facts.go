@@ -397,7 +397,7 @@ func ModelFactsOf(g *model.Graph) (config.ModelFacts, error) {
 			return config.ModelFacts{}, &NotLowered{Name: "fp8 weights whose graph states no quant_block (a per-tensor or per-channel checkpoint, or a graph derived before the deriver recorded quantization_config.weight_block_size: re-derive it)", Issue: issueLower}
 		}
 	}
-	if !blockFP8 && !t.mixedWidths && t.fp8Block == nil && !ctInt4 && !ctNVFP4 && !(t.methodApart && g.Global.QuantMethod == "" && storesNVFP4Only(g)) && !mxfp4 && !modeloptMixed && (!t.modelOptRead || g.Global.QuantMethod != "modelopt") {
+	if !blockFP8 && !t.mixedWidths && t.fp8Block == nil && !ctInt4 && !ctNVFP4 && (!t.methodApart || g.Global.QuantMethod != "" || !storesNVFP4Only(g)) && !mxfp4 && !modeloptMixed && (!t.modelOptRead || g.Global.QuantMethod != "modelopt") {
 		var mixed model.DType
 		g.EachNode(func(_ string, n model.Node) {
 			// An fp32 router is the gate's own parameter dtype, not a quantization method (GLM-4.6's

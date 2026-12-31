@@ -12,7 +12,7 @@ func TestOneKernelServesEveryRowCountOfTheProjectionDown(t *testing.T) {
 		tiles, least := hcDown(blackwell, sms, most), 1
 		split := true
 		for i, c := range tiles {
-			if last := i == len(tiles)-1; c.upTo < least && !(last && blackwell && c.upTo == 0) {
+			if last := i == len(tiles)-1; c.upTo < least && (!last || !blackwell || c.upTo != 0) {
 				t.Fatalf("blackwell %t: tier %d serves %d to %d", blackwell, i, least, c.upTo)
 			}
 			if c.splits > 1 && !split && blackwell {
