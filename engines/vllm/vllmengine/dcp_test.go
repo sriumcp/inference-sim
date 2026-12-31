@@ -49,13 +49,13 @@ pools:
 `
 
 // dcpEngine builds the engine at a decode-context width; the window is the longest the pool holds
-// at that width (the issue's table: 613,824 tokens unsharded, and a token more starts only with
+// at that width (582,272 tokens unsharded, with the index keys counted, and a token more starts only with
 // DCP, whose blocks hold 8 times the tokens).
 func dcpScenario(t *testing.T, dcp string) string {
 	t.Helper()
-	maxLen := "613824"
+	maxLen := "582272"
 	if dcp != "1" {
-		maxLen = "613825"
+		maxLen = "582273"
 	}
 	path := filepath.Join(t.TempDir(), "dcp8.yaml")
 	if err := os.WriteFile(path, []byte(strings.NewReplacer("DCPWIDTH", dcp, "MAXLEN", maxLen).Replace(dcpGLM)), 0o644); err != nil {
