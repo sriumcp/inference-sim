@@ -388,6 +388,24 @@ func (g *DPGroup) StepTime(b engine.Batch) engine.Duration {
 	return engine.SlowestRank(per, g.pricer, g.pricer.StepTime)
 }
 
+// Fences implements engine.Fenced: the ranks run an iteration together, so it waits for the last of their copies.
+func (g *DPGroup) Fences(b engine.Batch) (start, end engine.Time) {
+	for _, it := range g.inflight {
+		if it.id != b.ID {
+			continue
+		}
+		for i, r := range g.ranks {
+			if rb, ok := it.batch(i); ok {
+				s, e := r.Fences(rb)
+				start, end = max(start, s), max(end, e)
+			}
+		}
+	}
+	return start, end
+}
+
+var _ engine.Fenced = (*DPGroup)(nil)
+
 // StepTimeClasses implements engine.ClassPriced: the iteration's price and the class times of the rank
 // that sets it, the slowest (its time is what the step costs); nil when the pricer states none.
 func (g *DPGroup) StepTimeClasses(b engine.Batch) (engine.Duration, map[string]int64) {

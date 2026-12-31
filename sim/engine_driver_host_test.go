@@ -50,3 +50,37 @@ func TestAStepIsLaunchedBesideTheOneBefore(t *testing.T) {
 		}
 	}
 }
+
+// fencedFIFO is a ledFIFO whose batch waits for copies that run beside it.
+type fencedFIFO struct {
+	ledFIFO
+	start, end int64
+}
+
+func (f fencedFIFO) Fences(engine.Batch) (start, end engine.Time) { return f.start, f.end }
+
+// GIVEN a step that waits for copies running beside it, on a device that is busy until 5000
+// WHEN the copies land before the device is free, during the step, after it, and before it may start
+// THEN the step waits only for what is left of them, and never ends before they land.
+func TestAStepWaitsForWhatIsLeftOfItsCopies(t *testing.T) {
+	for _, c := range []struct {
+		name                                     string
+		startFence, endFence, wantStart, wantEnd int64
+	}{
+		{"none", 0, 0, 5000, 5300},
+		{"landed while the device was busy", 0, 4900, 5000, 5300},
+		{"land during the step", 0, 5200, 5000, 5300},
+		{"land after the step", 0, 5900, 5000, 5900},
+		{"must land before the step", 5600, 0, 5600, 5900},
+	} {
+		fifo, err := enginetest.NewFIFO(enginetest.FIFOConfig{MaxRunning: 4, TokenBudget: 64, StepBaseUs: 100, StepPerTokenUs: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := &EngineDriver{eng: fencedFIFO{ledFIFO{fifo}, c.startFence, c.endFence}, gpuFreeAt: 5000}
+		start, end, _ := d.timeBatchClasses(engine.Batch{}, 1000, true)
+		if start != c.wantStart || end != c.wantEnd || d.gpuFreeAt != end {
+			t.Errorf("%s: the step runs from %d to %d, want %d to %d", c.name, start, end, c.wantStart, c.wantEnd)
+		}
+	}
+}

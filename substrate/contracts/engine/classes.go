@@ -23,6 +23,13 @@ type HostLed interface {
 	HostIssue(b Batch) (ahead, issued Duration)
 }
 
+// Fenced is implemented by an engine whose batches can wait for copies that run beside them, such as KV moving to or from host
+// memory. Batch b does not start before start, nor end before end; a zero is no fence. StepTime(b) leaves the waits out: only the
+// simulator knows when the device gets to b. A pure function of b while b is in flight.
+type Fenced interface {
+	Fences(b Batch) (start, end Time)
+}
+
 // SlowestHostIssue is p's HostIssue of the rank whose batch takes the longest under price.
 func SlowestHostIssue(ranks []Batch, p HostLed, price func(Batch) Duration) (ahead, issued Duration) {
 	times := make([]Duration, len(ranks))

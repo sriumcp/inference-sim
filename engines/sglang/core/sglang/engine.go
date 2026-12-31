@@ -52,10 +52,6 @@ type Engine struct {
 	// writeFence is when the write-back copies made before a pass was launched land: it cannot start
 	// before (hicache L2.WriteFence).
 	writeFence map[engine.BatchID]engine.Time
-	// stepDur is the duration StepTime gave each pass that waits for a load, and deviceFree when the
-	// device is free of the passes priced so far (kept only with a host tier).
-	stepDur    map[engine.BatchID]engine.Duration
-	deviceFree engine.Time
 	// hits are the prompt tokens the prefill passes found cached on each tier, and computed.
 	hits   TierHits
 	cfg    sched.Config
@@ -156,7 +152,7 @@ func New(cfg sched.Config, pricer Pricer, list fields.FieldList) (*Engine, error
 		return nil, err
 	}
 	return &Engine{sc: sc, tier: tier, cfg: cfg, pricer: pricer, list: list, col: metrics.New(cfg),
-		seen: map[string]bool{}, scripts: map[string]*scripted{}, pd: pd, loadEnd: map[engine.BatchID]engine.Time{}, writeFence: map[engine.BatchID]engine.Time{}, stepDur: map[engine.BatchID]engine.Duration{}}, nil
+		seen: map[string]bool{}, scripts: map[string]*scripted{}, pd: pd, loadEnd: map[engine.BatchID]engine.Time{}, writeFence: map[engine.BatchID]engine.Time{}}, nil
 }
 
 // Build is the scheduler a configuration describes, over the cache framework's own allocator,
@@ -436,36 +432,23 @@ func (e *Engine) scheduled(f sched.Forward) ([]engine.Scheduled, []*scripted) {
 	return out, sts
 }
 
-// StepTime prices a batch that runs requests. A pass that consumes a load-back from the host tier
-// cannot end before the load does (the layer counter's wait_until, cache_controller.py:102-105@c4af57ff):
-// the load was submitted when the batch was formed, so it ran beside the pass before it, and only what
-// is left of it when this pass starts is waited for. The pass starts when the device is free, which
-// the engine tracks as the simulator does (a pass starts when the one before it ends).
+// StepTime prices a batch that runs requests. What the pass waits for beside its own work, Fences states.
 func (e *Engine) StepTime(b engine.Batch) engine.Duration {
-	base := engine.Duration(1)
 	if t := e.steadyTotals(b); t != nil {
-		base = max(base, e.pricer.(TotalsPricer).StepTimeTotals(b, t))
-	} else {
-		base = max(base, e.pricer.StepTime(b))
+		return max(1, e.pricer.(TotalsPricer).StepTimeTotals(b, t))
 	}
-	if e.tier == nil || b.ID == 0 {
-		return base
-	}
-	if d, done := e.stepDur[b.ID]; done {
-		return d
-	}
-	start := max(e.now, e.deviceFree)
-	d := base
-	if end, waits := e.loadEnd[b.ID]; waits {
-		d = max(base, end-start)
-	}
-	if t, waits := e.writeFence[b.ID]; waits {
-		d = max(d, t-start+base)
-	}
-	e.stepDur[b.ID] = d
-	e.deviceFree = start + d
-	return d
+	return max(1, e.pricer.StepTime(b))
 }
+
+// Fences implements engine.Fenced. The write-back copies made before the pass was launched land before it
+// starts (hicache L2.WriteFence). A pass that consumes a load-back from the host tier cannot end before the
+// load does (the layer counter's wait_until, cache_controller.py:102-105@c4af57ff): the load was submitted
+// when the batch was formed, so it runs beside the pass before it, and only what is left of it is waited for.
+func (e *Engine) Fences(b engine.Batch) (start, end engine.Time) {
+	return e.writeFence[b.ID], e.loadEnd[b.ID]
+}
+
+var _ engine.Fenced = (*Engine)(nil)
 
 // TierHits are the prompt tokens the prefill passes served from each cache tier and computed:
 // every prompt token is one of the three (device_hit, host_hit and input of SGLang's
@@ -505,7 +488,6 @@ func (e *Engine) Complete(id engine.BatchID, o engine.Outcome, end engine.Time) 
 	e.inFlight = e.inFlight[1:]
 	delete(e.loadEnd, f.id)
 	delete(e.writeFence, f.id)
-	delete(e.stepDur, f.id)
 	reports, _ := e.sc.TakeReports()
 	e.col.Observe(reports)
 	res := engine.Result{Emitted: c.Emitted, FirstTokens: c.FirstTokens, KVEvents: append(e.pendingEv, kvEvents(reports)...)}

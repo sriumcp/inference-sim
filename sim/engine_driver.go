@@ -1351,6 +1351,12 @@ func (d *EngineDriver) timeBatch(b engine.Batch, now int64) (start, end int64) {
 // once; nil for an engine that states none.
 func (d *EngineDriver) timeBatchClasses(b engine.Batch, now int64, withClasses bool) (start, end int64, classes map[string]int64) {
 	start = max(now, d.gpuFreeAt)
+	var endFence int64
+	if f, ok := d.eng.(engine.Fenced); ok {
+		var startFence int64
+		startFence, endFence = f.Fences(b)
+		start = max(start, startFence)
+	}
 	var total int64
 	switch cp, priced := d.eng.(engine.ClassPriced); {
 	case withClasses && priced:
@@ -1367,6 +1373,7 @@ func (d *EngineDriver) timeBatchClasses(b engine.Batch, now int64, withClasses b
 	if h, ok := d.eng.(engine.HostLed); ok {
 		total -= d.hostAhead(h, b, now, start, total, classes)
 	}
+	total = max(total, endFence-start)
 	p, ok := d.eng.(engine.Pipelined)
 	if !ok {
 		d.gpuFreeAt = start + total

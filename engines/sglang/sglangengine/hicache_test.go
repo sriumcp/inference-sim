@@ -96,7 +96,8 @@ func runOn(t *testing.T, h Host, args string, prompts [][]int32, gap engine.Dura
 				run.cached = append(run.cached, b.Reqs[0].Computed)
 				first = false
 			}
-			now += e.StepTime(b)
+			start, end := e.(engine.Fenced).Fences(b)
+			now = max(max(now, start)+e.StepTime(b), end)
 			res, err := e.Complete(b.ID, engine.Outcome{}, now)
 			if err != nil {
 				t.Fatal(err)
