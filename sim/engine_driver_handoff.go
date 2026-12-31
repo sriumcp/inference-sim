@@ -126,7 +126,8 @@ func (d *EngineDriver) LandRemote(req *Request, now int64) {
 	}
 	req.State = StateQueued
 	// A remote-prefilled request's prompt was looked up on its prefill engine: none is recorded here.
-	dr := &driverReq{req: req, remote: true, lookedUp: true, acceptance: d.remoteRates[req.ID]}
+	d.taken++
+	dr := &driverReq{req: req, seq: d.taken, remote: true, lookedUp: true, acceptance: d.remoteRates[req.ID]}
 	delete(d.remoteRates, req.ID)
 	d.reqs[req.ID] = dr
 	if req.Deadline > 0 && req.Deadline <= d.Horizon {

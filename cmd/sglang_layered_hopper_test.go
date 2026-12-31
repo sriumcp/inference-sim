@@ -19,8 +19,6 @@ import (
 // THEN the experts run on SGLang's Triton row and the attention on FlashInfer's (GLM-5's sparse decode on FlashAttention's), at the width the deployment states, and a step
 // never gets cheaper with more requests, a longer context or a longer prefill, across the prefill graphs' bound too.
 func TestSGLangLayeredHopperBlockFP8(t *testing.T) {
-	catalogOverlays = []string{blackwellCatalog}
-	t.Cleanup(func() { catalogOverlays = nil })
 	for _, c := range []struct {
 		file, attention string
 		layers, ep      int
@@ -89,8 +87,6 @@ func TestSGLangLayeredHopperBlockFP8(t *testing.T) {
 // THEN a decode costs the same attention but a longer index search, so its price grows far slower than the context; and a
 // prefill of requests short enough to attend whole costs what its tokens cost, however they split into requests of one size.
 func TestSGLangSparseAttentionBoundsItsReads(t *testing.T) {
-	catalogOverlays = []string{blackwellCatalog}
-	t.Cleanup(func() { catalogOverlays = nil })
 	_, _, l := sglangLayeredOf(t, "glm-5-fp8-h200-tp8-sglang.yaml")
 	short, long := l.StepTime(decodeBatch(16, 4096)).Overlap, l.StepTime(decodeBatch(16, 65536)).Overlap
 	if long < short || float64(long) > 1.5*float64(short) {

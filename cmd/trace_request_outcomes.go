@@ -39,7 +39,7 @@ func traceRequestsWithOutcomes(cs *cluster.ClusterSimulator, requests []*sim.Req
 		view.TTFTSet = dec != nil && dec.TTFTSet
 		if view.TTFTSet {
 			first := dec.ArrivalTime + dec.FirstTokenTime
-			view.FirstTokenTime = first - req.ArrivalTime
+			view.FirstTokenTime, view.FirstTokenWait = first-req.ArrivalTime, dec.FirstTokenWait
 			// The trace writers sum ITL. Use the client's gaps so streaming
 			// intervals do not count buffered tokens as delivered.
 			view.ITL = dec.ClientITL
@@ -47,7 +47,7 @@ func traceRequestsWithOutcomes(cs *cluster.ClusterSimulator, requests []*sim.Req
 			// when the engine emitted it before the client deadline or horizon.
 			if ended && outcome.Fate != sim.FateCompleted {
 				view.TTFTSet = first <= outcome.At
-				at := first
+				at := first - dec.FirstTokenWait
 				for chunkIndex, gap := range view.ITL {
 					at += gap
 					if at > outcome.At {

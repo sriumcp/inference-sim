@@ -295,15 +295,11 @@ func reexportStatus(state sim.RequestState) trace.Status {
 
 // decorateReExportTiming sets the client-observable chunk timestamps on an
 // accumulate-branch record from the replayed request, using the same formula as
-// RequestsToTraceRecords (LastChunkTimeUs = ArrivalTime + FirstTokenTime + sum(ITL),
+// RequestsToTraceRecords (LastChunkTimeUs = ArrivalTime + LastTokenTime,
 // guarded by TTFTSet).
 func decorateReExportTiming(rec *TraceRecord, req *sim.Request) {
 	if req.TTFTSet {
 		rec.FirstChunkTimeUs = req.ArrivalTime + req.FirstTokenTime
-		e2e := req.FirstTokenTime
-		for _, itl := range req.ITL {
-			e2e += itl
-		}
-		rec.LastChunkTimeUs = req.ArrivalTime + e2e
+		rec.LastChunkTimeUs = req.ArrivalTime + req.LastTokenTime()
 	}
 }

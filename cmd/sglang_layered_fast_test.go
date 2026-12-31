@@ -23,6 +23,7 @@ import (
 	latencykernel "github.com/inference-sim/inference-sim/substrate/kernel"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered"
 
+	"github.com/inference-sim/inference-sim/engines/sglang/config"
 	sgldispatch "github.com/inference-sim/inference-sim/engines/sglang/kernels/dispatch"
 	sglanglower "github.com/inference-sim/inference-sim/engines/sglang/lower"
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/motif/motifs"
@@ -73,10 +74,6 @@ func sglangLayeredOfDoc(doc string) (*latencykernel.Layered, error) {
 
 // sglangOpenDoc is sglangLayeredOfDoc with the inputs the kernel was opened from.
 func sglangOpenDoc(doc string) (in latencykernel.Inputs, lk *latencykernel.Layered, err error) {
-	if strings.Contains(doc, "b200") || strings.Contains(doc, "gb300") { // the B200 constants of the layered core are an overlay
-		catalogOverlays, registryOverlays = []string{blackwellCatalog}, []string{blackwellTheta}
-		defer func() { catalogOverlays, registryOverlays = nil, nil }()
-	}
 	data, err := runData()
 	if err != nil {
 		return in, nil, err
@@ -168,8 +165,9 @@ func deriveSGLangFamilies(t *testing.T) []sglFamily {
 			}
 			if f.doc == "" {
 				var m *layered.MissingLayerError
+				var input *config.NotModelled
 				f.refusal = first.Error()
-				f.typed = errors.As(first, &m) || sglLayerRefusal.MatchString(first.Error())
+				f.typed = errors.As(first, &m) || errors.As(first, &input) || sglLayerRefusal.MatchString(first.Error())
 			}
 			sglDerived = append(sglDerived, f)
 		}
@@ -206,7 +204,7 @@ func lowerableSGLang(t *testing.T) []sglFamily {
 }
 
 // GIVEN every graph of the catalog WHEN each is tried on the SGLang layered core THEN it lowers or
-// is refused with a refusal the core states by layer; none is skipped, and the refusals are logged.
+// is refused with a refusal that names the layer, or the input, it does not take; none is skipped, and the refusals are logged.
 func TestSGLangEveryCatalogGraphLowersOrIsRefusedWithAReason(t *testing.T) {
 	refused := map[string][]string{}
 	n := 0

@@ -85,8 +85,9 @@ func TestStreamIntervalOf_ReadsTheScenariosValue(t *testing.T) {
 // Result through the two client-observed series: the inter-token latency, itl_*, and the
 // inter-chunk latency, icl_*. Tokens of a group arrive together, so itl's median gap falls to
 // zero and the gap before a group grows, while the number of gaps and their mean (the stream's
-// length over its tokens) stay; icl has one gap per group, so fewer, longer gaps. TTFT, TPOT, E2E, the
-// engine's step intervals and every other section are those of the run that states none. A run at
+// length over its tokens) stay; icl has one gap per group, so fewer, longer gaps. A first token waits
+// for the tokens its step hands on before it, which grouping makes fewer: TTFT never rises, and TPOT
+// follows it. E2E, the engine's step intervals and every other section are those of the run that states none. A run at
 // 1 (vLLM's default) is the same run, byte for byte.
 func TestStreamInterval_StatedValuesReshapeTheITLSeriesAndNothingElse(t *testing.T) {
 	args := append(burst(30, 10, 512, 64), "--num-instances", "1", "--seed", "3")
@@ -134,6 +135,15 @@ func TestStreamInterval_StatedValuesReshapeTheITLSeriesAndNothingElse(t *testing
 		for id, want := range baseMetrics {
 			if strings.HasPrefix(id, "itl_") || strings.HasPrefix(id, "icl_") {
 				continue
+			}
+			if strings.HasPrefix(id, "ttft_") {
+				if got, _ := fig(gm, id); got > want.(map[string]any)["value"].(float64) {
+					t.Errorf("stream_interval %s raised %s: %v, from %v", v, id, gm[id], want)
+				}
+				continue
+			}
+			if strings.HasPrefix(id, "tpot_") || strings.HasPrefix(id, "interactivity_") {
+				continue // the response's end stays (e2e), so these follow the first token
 			}
 			if !reflect.DeepEqual(gm[id], want) {
 				t.Errorf("stream_interval %s moved %s: %v, want %v", v, id, gm[id], want)

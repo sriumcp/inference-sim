@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -1184,5 +1185,32 @@ func TestEngineDriver_RefusalCountsHeldAndEveryDroppedRequest(t *testing.T) {
 	}
 	if d.Metrics.DroppedUnservable != ref.Dropped {
 		t.Errorf("the refusal counts %d dropped requests but %d were dropped as unservable", ref.Dropped, d.Metrics.DroppedUnservable)
+	}
+}
+
+// GIVEN requests that start in one step WHEN they are called something else THEN each waits as long for its first token: the
+// step hands its tokens on in the order the requests reached the engine, whatever their names.
+func TestEngineDriver_NamesDoNotOrderFirstTokens(t *testing.T) {
+	firsts := func(names string) (ttfts []int64) {
+		eng, err := enginetest.NewFIFO(enginetest.FIFOConfig{MaxRunning: 8, TokenBudget: 128, StepBaseUs: 100, StepPerTokenUs: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := NewEngineDriver(eng, EngineDriverConfig{Horizon: 1 << 40, OutputTokenProcessingTime: 50})
+		var reqs []*Request
+		for _, n := range names {
+			r := &Request{ID: string(n), InputTokens: tokens(10), OutputTokens: tokens(4)}
+			reqs = append(reqs, r)
+			d.InjectArrival(r)
+		}
+		d.Run()
+		for _, r := range reqs {
+			ttfts = append(ttfts, r.FirstTokenTime)
+		}
+		return ttfts
+	}
+	got, renamed := firsts("abcdef"), firsts("dfaceb")
+	if !slices.Equal(got, renamed) || !slices.IsSorted(got) || got[0] == got[len(got)-1] {
+		t.Errorf("first tokens at %v us, and at %v us under other names; want the same times, rising in the order of arrival", got, renamed)
 	}
 }

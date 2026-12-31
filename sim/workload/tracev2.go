@@ -519,7 +519,7 @@ func parseTraceRecord(row []string, at map[string]int) (*TraceRecord, error) {
 // Uses array index as RequestID (request IDs may be non-numeric for session follow-ups).
 // OutputTokens records the pre-determined count (len(req.OutputTokens)) for all requests,
 // preserving workload input for replay fidelity across A/B policy comparisons.
-// LastChunkTimeUs is computed as ArrivalTime + FirstTokenTime + sum(ITL), which
+// LastChunkTimeUs is computed as ArrivalTime + LastTokenTime, which
 // represents the client-observable last-token delivery time. This deliberately
 // excludes PostDecodeFixedOverhead (server-side processing after final token)
 // and therefore differs from the E2E value stored in Metrics.RequestE2Es.
@@ -546,11 +546,7 @@ func RequestsToTraceRecords(requests []*sim.Request) []TraceRecord {
 		var firstChunkUs, lastChunkUs int64
 		if req.TTFTSet {
 			firstChunkUs = req.ArrivalTime + req.FirstTokenTime
-			e2e := req.FirstTokenTime
-			for _, itl := range req.ITL {
-				e2e += itl
-			}
-			lastChunkUs = req.ArrivalTime + e2e
+			lastChunkUs = req.ArrivalTime + req.LastTokenTime()
 		}
 
 		prefixLen := req.PrefixLength

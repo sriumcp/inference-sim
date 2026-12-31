@@ -85,8 +85,6 @@ func openSGLangRelease(t *testing.T, file, build string) {
 	if err := os.WriteFile(path, []byte(doc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	catalogOverlays, registryOverlays = []string{blackwellCatalog}, []string{blackwellTheta}
-	defer func() { catalogOverlays, registryOverlays = nil, nil }()
 	data, err := runData()
 	if err != nil {
 		t.Fatal(err)

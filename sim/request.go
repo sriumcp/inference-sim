@@ -78,6 +78,7 @@ type Request struct {
 
 	TTFTSet          bool    // Tracks whether TTFT has been set
 	FirstTokenTime   int64   // Timestamp when first token was generated
+	FirstTokenWait   int64   // The part of FirstTokenTime spent waiting for other requests' tokens of the same step (LastTokenTime)
 	ArrivalTime      int64   // Timestamp in ticks when the request arrives in the simulator
 	ScheduledStepIdx int     // Step index when this request got scheduled (waiting -> running)
 	FinishedStepIdx  int     // Step index when this request finished (running -> completed)
@@ -345,4 +346,15 @@ func (r *Request) AppendStepGap(gap int64, n int, client bool) {
 		r.ClientITL = append(r.ClientITL, gap)
 	}
 	r.noteChunk(n)
+}
+
+// LastTokenTime is when the request's latest token reached its client, from its arrival. The wait that held up the first
+// token does not hold up the last: a request that has run for long is among the first whose tokens its engine hands on. No
+// token arrives before the first.
+func (req *Request) LastTokenTime() int64 {
+	var gaps int64
+	for _, g := range req.ITL {
+		gaps += g
+	}
+	return req.FirstTokenTime + max(gaps-req.FirstTokenWait, 0)
 }

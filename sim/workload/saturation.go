@@ -14,11 +14,8 @@ func ComputeSimEndUs(requests []*sim.Request, horizon int64) int64 {
 	for _, req := range requests {
 		completionUs := req.ArrivalTime
 		if req.TTFTSet {
-			completionUs += req.FirstTokenTime
-			// Only sum ITL if request has valid TTFT (prevents malformed data from inflating simEndUs)
-			for _, itl := range req.ITL {
-				completionUs += itl
-			}
+			// Only a request with a valid TTFT counts its gaps (prevents malformed data from inflating simEndUs)
+			completionUs += req.LastTokenTime()
 		}
 		if completionUs > simEndUs {
 			simEndUs = completionUs

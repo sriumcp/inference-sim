@@ -10,11 +10,7 @@ import (
 	"github.com/inference-sim/inference-sim/substrate/kernel/layered/op/forward"
 )
 
-const (
-	sglLayeredQwen35 = "qwen3.5-nvfp4-b200-tp2-sglang.yaml"
-	blackwellTheta   = "../substrate/registry/experiments/invariance/theta/family_bw"
-	blackwellCatalog = "../substrate/registry/experiments/invariance/catalog_bw"
-)
+const sglLayeredQwen35 = "qwen3.5-nvfp4-b200-tp2-sglang.yaml"
 
 // GIVEN Qwen3.5 with 4-bit experts at tp 2 on B200 under the layered core
 // WHEN the pool is lowered and stepped
@@ -22,8 +18,6 @@ const (
 // auxiliary stream with its router and between the two joins of the shared expert; and a step never gets cheaper with
 // more requests, a longer context or a longer prefill.
 func TestSGLangLayeredQwen35(t *testing.T) {
-	catalogOverlays, registryOverlays = []string{blackwellCatalog}, []string{blackwellTheta}
-	t.Cleanup(func() { catalogOverlays, registryOverlays = nil, nil })
 	in, _, l := sglangLayeredOf(t, sglLayeredQwen35)
 	o, err := forward.New(&in.Lowered.Plan)
 	if err != nil {

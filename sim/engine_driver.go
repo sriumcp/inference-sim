@@ -5,6 +5,7 @@
 package sim
 
 import (
+	"cmp"
 	"container/heap"
 	"encoding/json"
 	"errors"
@@ -272,14 +273,16 @@ type EngineDriver struct {
 	groupInFlight []groupBatch
 	// windowSteps counts the step ends run inside an earlier event (ProcessNextEventWithin).
 	windowSteps int
+	// taken counts the requests that reached the driver (driverReq.seq).
+	taken int
 	// fp is the driver's fast-path accounting (fastpath.go).
 	fp driverFastPath
 }
 
 type driverReq struct {
-	// behind is how long the request's first token waited for the other tokens of its step to be handed on.
-	behind int64
-	req    *Request
+	req *Request
+	// seq numbers the driver's requests in the order they reached it.
+	seq int
 	// timeout is the request's pending client-deadline event, nil without one (dropReq).
 	timeout *driverTimeoutEvent
 	// prefillLen is the runner's prefill_len for the request, its prompt plus the outputs before
@@ -1051,7 +1054,8 @@ func (e *driverQueuedEvent) run(d *EngineDriver) {
 		d.Metrics.EngineAccepted++
 	}
 	req.State = StateQueued
-	dr := &driverReq{req: req, prefillLeg: leg != nil && leg.prefill, acceptance: er.Acceptance}
+	d.taken++
+	dr := &driverReq{req: req, seq: d.taken, prefillLeg: leg != nil && leg.prefill, acceptance: er.Acceptance}
 	if leg.isDecode() {
 		dr.remote, dr.lookedUp = true, true
 	}
@@ -1702,7 +1706,7 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 		}
 		sort.Strings(ids)
 	}
-	handed := d.streamedBeside(b, res)
+	place := d.handedPlaces(b, res, firsts)
 	for _, id := range ids {
 		r := d.reqs[id]
 		if r == nil {
@@ -1720,8 +1724,8 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 			// prefills again here, and that prefill's token is its first, as the compatibility
 			// engine stamps it.
 			r.resumed = false
-			handed++
-			r.behind = d.handedOnAt(end, handed) - d.handedOnAt(end, 1)
+			handed := place[id]
+			r.req.FirstTokenWait = d.handedOnAt(end, handed) - d.handedOnAt(end, 1)
 			r.req.FirstTokenTime = d.handedOnAt(end, handed) - r.req.ArrivalTime
 			r.req.TTFTSet = true
 			d.Metrics.RequestTTFTs[id] = float64(r.req.FirstTokenTime)
@@ -1754,11 +1758,11 @@ func (d *EngineDriver) apply(b engine.Batch, res engine.Result, end int64, seq i
 			if d.cfg.ResumeGapFromLastToken && r.resumed {
 				// A resumed prefill's sampled token: its gap runs from the last token emitted
 				// before the preemption.
-				last := r.req.ArrivalTime + r.req.FirstTokenTime
+				var gaps int64
 				for _, v := range r.req.ITL {
-					last += v
+					gaps += v
 				}
-				gap = max(d.handedOnAt(end, 1)-(last-r.behind), 0)
+				gap = max(d.handedOnAt(end, 1)-(r.req.ArrivalTime+r.req.FirstTokenTime-r.req.FirstTokenWait+gaps), 0)
 			}
 			r.resumed = false
 			// Without grouping each emitting step is one chunk of the step's tokens.
@@ -1809,6 +1813,28 @@ func (d *EngineDriver) streamedBeside(b engine.Batch, res engine.Result) int64 {
 		}
 	}
 	return int64(max(n, 0) / max(d.cfg.StreamInterval, 1))
+}
+
+// handedPlaces is the place of each of the step's first tokens among the tokens it hands on: after the running requests'
+// (streamedBeside), in the order the requests started and, among those that started together, reached the engine.
+func (d *EngineDriver) handedPlaces(b engine.Batch, res engine.Result, firsts map[string]bool) map[string]int64 {
+	if len(firsts) == 0 {
+		return nil
+	}
+	rs := make([]*driverReq, 0, len(firsts))
+	for id := range firsts {
+		if r := d.reqs[id]; r != nil && (r.emitted == 0 || r.remote && !r.req.TTFTSet) {
+			rs = append(rs, r)
+		}
+	}
+	slices.SortFunc(rs, func(x, y *driverReq) int {
+		return cmp.Or(cmp.Compare(x.scheduledIdx, y.scheduledIdx), cmp.Compare(x.seq, y.seq))
+	})
+	before, place := d.streamedBeside(b, res), make(map[string]int64, len(rs))
+	for i, r := range rs {
+		place[r.req.ID] = before + int64(i) + 1
+	}
+	return place
 }
 
 // handedOnAt is when the client has read the nth token of a step that ended at end.
@@ -2053,9 +2079,7 @@ func (d *EngineDriver) complete(r *driverReq, f engine.Finished, end int64) {
 	if len(req.OutputTokens) > 0 {
 		overhead = d.cfg.PostDecodeFixedOverhead
 	}
-	// By the time a request ends it is among the first its engine lists, so its last token waits for no other's. It is still
-	// handed on after the request's first token.
-	e2e := req.FirstTokenTime + max(itlSum-r.behind, 0) + overhead
+	e2e := req.LastTokenTime() + overhead
 	var itl float64
 	if f.OutputTokens > 0 {
 		itl = float64(itlSum) / float64(max(f.OutputTokens-1, 1))
