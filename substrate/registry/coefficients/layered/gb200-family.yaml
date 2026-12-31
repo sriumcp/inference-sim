@@ -224,7 +224,7 @@ coefficients:
       role: primary
     rationale: 'one wave of CTAs: scheduling, prologue and epilogue.'
 - t_launch:
-    value: 1.9636963034610273
+    value: 2.212889364370232
     units: us_per_launch
     method: transferred
     transferred_from: hardware=b200
@@ -240,7 +240,10 @@ coefficients:
     - kind: measured_case
       cite: the b200 entry of the same name (layered/b200-family.yaml); no GB200 record is used
       role: primary
-    rationale: one launch replayed from a CUDA graph.
+    rationale: >-
+      one launch replayed from a CUDA graph. The H200 fit cited here gives 1.9637 (exp(theta), theta = -13.0511, log, SI); the small refit of
+      2026-12-31 raises it by a factor of 1.1269 for all Blackwell GPUs together, the one constant of 23 shared ones that lowered the error of
+      whole public runs on models left out of the fit (470 runs, B200, B300, GB200 and GB300). Hopper keeps the H200 fit.
 - link_bw:
     value: 721800.0
     units: bytes_per_us
