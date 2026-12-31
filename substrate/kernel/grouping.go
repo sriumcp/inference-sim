@@ -97,7 +97,7 @@ func NewGrouped(in Inputs, group func(enginefacts.KVCacheGroupsInput) (enginefac
 			}
 			answers[i] = a
 		}
-		in.KVGrouping = answers
+		in.KVGrouping, in.documentsChecked = answers, true // a request to group comes after the check
 	}
 	return nil, errors.New("the engine's KV cache grouping did not settle after four rounds")
 }

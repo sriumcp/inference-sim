@@ -78,6 +78,8 @@ type Inputs struct {
 	KVGrouping []KVGrouping
 	// groupingSink collects the requests the kernel could not answer from KVGrouping.
 	groupingSink *[]enginefacts.KVCacheGroupsInput
+	// documentsChecked says validateDocuments has passed these documents: NewGrouped builds again with the same ones.
+	documentsChecked bool
 	// Lowered is the pool's plan as the engine's lowering resolved it: every engine setting
 	// the kernel prices, in the plan's neutral words, with the record of how each was resolved
 	// (plan.Lowered). The kernel applies no default to any of it and reads no engine setting
@@ -212,8 +214,10 @@ func buildGuarded(in Inputs) (k *Kernel, err error) {
 // construct builds the kernel. It runs only under buildGuarded, whose rules are tagged so a panic
 // they raise is told apart from one the kernel raises.
 func construct(in Inputs) (*Kernel, error) {
-	if err := validateDocuments(in); err != nil {
-		return nil, err
+	if !in.documentsChecked {
+		if err := validateDocuments(in); err != nil {
+			return nil, err
+		}
 	}
 	running := runningImpls(in.Implementations)
 	// The experts kernel the plan states is the implementation the routed term's coefficients
