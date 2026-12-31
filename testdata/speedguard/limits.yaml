@@ -63,6 +63,15 @@ raised:
         - muse-spark-sglang-block-drafts/tripod
         - qwen3.8-sglang-mixed/tripod
       reason: 'Dec 25 to 31: reading an engine release''s settings and the counted kernels'' tables at start-up; one test a decoder in DecodeBound.Term for GLM-5''s index search and drafted steps while serving; first tokens handed on in order'
+    - cases:
+        - deepseek-v4-pro-vllm-mixed/tripod
+        - deepseek-v4.1-flash-vllm-drafts-mixed/tripod
+        - gpt-oss-vllm-4-servers/tripod
+        - gpt-oss-vllm-mixed/tripod
+        - gpt-oss-vllm-steady/tripod
+        - minimax-vllm-mixed/tripod
+        - qwen3.8-sglang-mixed/tripod
+      reason: 'Tripod remembers four times as many prices by token count: 7.5 MB more at the start, 3 to 10% less processor time on mixed batches of long runs'
 limits:
     deepseek-r1-sglang-mixed/tripod:
         start: {statements: 3986545, objects: 443399, bytes: 64409624}
@@ -71,13 +80,13 @@ limits:
         start: {statements: 8617994, objects: 460701, bytes: 83454424}
         serve: {statements: 153868350, objects: 581615, bytes: 114517696}
     deepseek-v4-pro-vllm-mixed/tripod:
-        start: {statements: 10288189, objects: 510268, bytes: 90223952}
-        serve: {statements: 195548078, objects: 573434, bytes: 119119048}
+        start: {statements: 10288189, objects: 510268, bytes: 100077896}
+        serve: {statements: 190351100, objects: 573434, bytes: 119119048}
     deepseek-v4.1-flash-vllm-drafts-mixed/blis:
         start: {statements: 6788438, objects: 422796, bytes: 68196152}
         serve: {statements: 105221435, objects: 361772, bytes: 77143208}
     deepseek-v4.1-flash-vllm-drafts-mixed/tripod:
-        start: {statements: 7588260, objects: 469403, bytes: 74858144}
+        start: {statements: 7588260, objects: 469403, bytes: 82382688}
         serve: {statements: 158881520, objects: 374377, bytes: 84433184}
     deepseek-v4.1-flash-vllm-drafts-offload/blis:
         start: {statements: 4511300, objects: 424701, bytes: 64074328}
@@ -98,32 +107,32 @@ limits:
         start: {statements: 4397797, objects: 500448, bytes: 91843688}
         serve: {statements: 94233849, objects: 863081, bytes: 89745872}
     gpt-oss-vllm-4-servers/tripod:
-        start: {statements: 5254119, objects: 533245, bytes: 97272720}
+        start: {statements: 5254119, objects: 533245, bytes: 111240168}
         serve: {statements: 113949333, objects: 803629, bytes: 89937968}
     gpt-oss-vllm-mixed/blis:
         start: {statements: 3918360, objects: 344353, bytes: 64719712}
         serve: {statements: 46352498, objects: 146765, bytes: 40652424}
     gpt-oss-vllm-mixed/tripod:
-        start: {statements: 4386891, objects: 367908, bytes: 67718320}
+        start: {statements: 4386891, objects: 367908, bytes: 75295352}
         serve: {statements: 59763430, objects: 139001, bytes: 43658488}
     gpt-oss-vllm-steady/blis:
         start: {statements: 9872786, objects: 373548, bytes: 68806808}
         serve: {statements: 75459716, objects: 176558, bytes: 36182320}
     gpt-oss-vllm-steady/tripod:
-        start: {statements: 10377559, objects: 386085, bytes: 70118904}
+        start: {statements: 10377559, objects: 386085, bytes: 77866160}
         serve: {statements: 72495416, objects: 127172, bytes: 27665784}
     kimi-k2.5-vllm-mixed/blis:
         start: {statements: 3901278, objects: 340380, bytes: 63438848}
         serve: {statements: 44870930, objects: 114946, bytes: 37120640}
     kimi-k2.5-vllm-mixed/tripod:
         start: {statements: 10581021, objects: 366814, bytes: 74552848}
-        serve: {statements: 102448200, objects: 107603, bytes: 45296824}
+        serve: {statements: 96685637, objects: 107603, bytes: 45296824}
     llama-sglang-offload/blis:
         start: {statements: 2621415, objects: 415442, bytes: 59863304}
         serve: {statements: 22952717, objects: 170331, bytes: 92701176}
     minimax-m3.1-sglang-drafts/tripod:
         start: {statements: 3280201, objects: 455249, bytes: 67044744}
-        serve: {statements: 45782094, objects: 311775, bytes: 45863032}
+        serve: {statements: 44612590, objects: 311775, bytes: 45863032}
     minimax-vllm-data-parallel/blis:
         start: {statements: 3406837, objects: 357966, bytes: 65013632}
         serve: {statements: 44342728, objects: 192578, bytes: 50011728}
@@ -131,7 +140,7 @@ limits:
         start: {statements: 3420094, objects: 327696, bytes: 53832048}
         serve: {statements: 48357369, objects: 229576, bytes: 52921128}
     minimax-vllm-mixed/tripod:
-        start: {statements: 3835205, objects: 361596, bytes: 58991416}
+        start: {statements: 3835205, objects: 361596, bytes: 67283872}
         serve: {statements: 53224289, objects: 216002, bytes: 51918152}
     muse-spark-sglang-block-drafts/blis:
         start: {statements: 2353214, objects: 416780, bytes: 53213240}
@@ -140,5 +149,5 @@ limits:
         start: {statements: 7157867, objects: 444370, bytes: 73757472}
         serve: {statements: 82870785, objects: 230297, bytes: 48222064}
     qwen3.8-sglang-mixed/tripod:
-        start: {statements: 5479917, objects: 474244, bytes: 64337600}
+        start: {statements: 5479917, objects: 474244, bytes: 71314632}
         serve: {statements: 60313857, objects: 126098, bytes: 98908192}

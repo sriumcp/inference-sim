@@ -1416,7 +1416,7 @@ func (c *Core) shapefulPrice(p *op.Problem) (priced, error) {
 }
 
 // countMax bounds the token-count problems one pricer remembers across builds.
-const countMax = 1024
+const countMax = 4096
 
 // countPrice is a token-count problem's price, remembered exactly: entries of different classes ask the
 // same problems of a step, and steps of different counts share most of theirs (a prompt's last chunk
