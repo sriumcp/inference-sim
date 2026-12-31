@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -272,6 +273,7 @@ func TestAHostThatAwaitsTheVerifyDelaysTheNextStep(t *testing.T) {
 		if idle {
 			p.HostActions.Chain, p.HostActions.ChainPerRequest = plan.HostCount{}, plan.HostCount{}
 			p.HostActions.Update, p.HostActions.UpdatePerRequest = plan.HostCount{}, plan.HostCount{}
+			p.Forward = slices.DeleteFunc(p.Forward, func(l plan.LoweredLayer) bool { return l.Role == plan.RoleSpeculativeGlue }) // host launches too
 		}
 		p.Drafts.HostAwaitsVerify, p.Drafts.FirstPassUncaptured = awaits, uncaptured
 		c, err := m.layered.core(p)
