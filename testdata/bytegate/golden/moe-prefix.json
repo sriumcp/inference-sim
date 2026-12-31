@@ -1289,12 +1289,12 @@
       "scope": "cluster"
     },
     "interactivity_mean": {
-      "value": 82.50687967273039,
+      "value": 82.50689014463916,
       "samples": 80,
       "scope": "cluster"
     },
     "interactivity_of_mean_tpot": {
-      "value": 78.12869352888737,
+      "value": 78.12871160028959,
       "samples": 80,
       "scope": "cluster"
     },
@@ -1384,7 +1384,7 @@
       "scope": "cluster"
     },
     "tpot_mean_ms": {
-      "value": 12.799394880835415,
+      "value": 12.799391920297497,
       "samples": 80,
       "scope": "cluster"
     },
@@ -1424,7 +1424,7 @@
       "scope": "cluster"
     },
     "ttft_p99_ms": {
-      "value": 146.35109999999997,
+      "value": 146.06669999999997,
       "samples": 80,
       "scope": "cluster"
     }
@@ -1642,8 +1642,8 @@
       "id": "request_9",
       "fate": "completed",
       "arrival_us": 124990,
-      "ttft_us": 145341,
-      "tpot_us": 10880.597574421168,
+      "ttft_us": 144981,
+      "tpot_us": 10880.994487320839,
       "e2e_us": 10014043,
       "scheduling_delay_us": 80078,
       "ended_us": 10139810,
@@ -1665,8 +1665,8 @@
       "id": "request_10",
       "fate": "completed",
       "arrival_us": 137489,
-      "ttft_us": 132482,
-      "tpot_us": 11121.913752913753,
+      "ttft_us": 132572,
+      "tpot_us": 11121.808857808857,
       "e2e_us": 9675084,
       "scheduling_delay_us": 67579,
       "ended_us": 9813350,
@@ -1688,8 +1688,8 @@
       "id": "request_11",
       "fate": "completed",
       "arrival_us": 149988,
-      "ttft_us": 120073,
-      "tpot_us": 13667.577259475218,
+      "ttft_us": 120163,
+      "tpot_us": 13667.314868804664,
       "e2e_us": 4808052,
       "scheduling_delay_us": 55080,
       "ended_us": 4958817,
@@ -1711,8 +1711,8 @@
       "id": "request_12",
       "fate": "completed",
       "arrival_us": 162487,
-      "ttft_us": 107664,
-      "tpot_us": 9878.672493100275,
+      "ttft_us": 107754,
+      "tpot_us": 9878.589696412144,
       "e2e_us": 10845781,
       "scheduling_delay_us": 42581,
       "ended_us": 11009045,
@@ -1734,8 +1734,8 @@
       "id": "request_13",
       "fate": "completed",
       "arrival_us": 174986,
-      "ttft_us": 95255,
-      "tpot_us": 12986.038775510204,
+      "ttft_us": 95345,
+      "tpot_us": 12985.855102040816,
       "e2e_us": 6458414,
       "scheduling_delay_us": 30082,
       "ended_us": 6634177,
@@ -3362,7 +3362,7 @@
           "ttft_mean_ms": 98.74492500000001,
           "ttft_p90_ms": 127.77630000000002,
           "ttft_p95_ms": 136.13649999999998,
-          "ttft_p99_ms": 146.35109999999997
+          "ttft_p99_ms": 146.06669999999997
         }
       },
       "colocated": {
@@ -3443,17 +3443,17 @@
             "mfu": 0.010733760686121011,
             "output_tok_s": 2137.3236344356565,
             "prefill_busy_share": 0.07118501108733491,
-            "tpot_mean_ms": 12.914667413468889,
+            "tpot_mean_ms": 12.91466177434905,
             "tpot_p50_ms": 12.921818882450193,
-            "tpot_p90_ms": 13.944577918255213,
+            "tpot_p90_ms": 13.944551679188159,
             "tpot_p95_ms": 14.537951998877032,
             "tpot_p99_ms": 28.737482430555467,
             "tpot_samples": 42,
             "ttft_mean_ms": 93.886,
             "ttft_p50_ms": 94.64599999999999,
-            "ttft_p90_ms": 120.01910000000001,
+            "ttft_p90_ms": 120.10010000000001,
             "ttft_p95_ms": 130.23799999999997,
-            "ttft_p99_ms": 140.06880999999996,
+            "ttft_p99_ms": 139.89330999999996,
             "window_end_us": 11012237,
             "window_start_us": 12499
           },
@@ -3467,9 +3467,9 @@
           "total_input_tokens": 104997,
           "total_output_tokens": 23510,
           "ttft_mean_ms": 93.886,
-          "ttft_p90_ms": 120.01910000000001,
+          "ttft_p90_ms": 120.10010000000001,
           "ttft_p95_ms": 130.23799999999997,
-          "ttft_p99_ms": 140.06880999999996,
+          "ttft_p99_ms": 139.89330999999996,
           "vllm_estimated_duration_s": 11.012147
         },
         "instance_1": {
