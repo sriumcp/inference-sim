@@ -128,6 +128,12 @@
   },
   {
    "class": "beyond_oracle_depth",
+   "cause": "kernelmodel: deepseek-v4.1-flash does not fit <x> GiB devices at tp=1 (expert-parallel width 1): one rank's weights alone are 278.3 GiB, and its fixed occupancy 288.1 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
+   "cases": 1,
+   "pr_cases": 0
+  },
+  {
+   "class": "beyond_oracle_depth",
    "cause": "kernelmodel: kimi-k2.5 does not fit <x> GiB devices at tp=1 (expert-parallel width 1): one rank's weights alone are 288.5 GiB, and its fixed occupancy 292.0 GiB; widen tensor or expert parallelism or use a larger part. No KV budget exists",
    "cases": 1,
    "pr_cases": 0
@@ -3849,7 +3855,7 @@
   {
    "class": "coverage_gap",
    "cause": "coefficient \"hbm_derate\" is not in the resolved set; available: activation_buffer_count_dense_1rank, activation_buffer_count_dense_2rank, activation_buffer_count_dense_4rank, activation_buffer_count_dense_8rank, activation_buffer_count_moe_1rank, activation_buffer_count_moe_2rank, activation_buffer_",
-   "cases": 69,
+   "cases": 70,
    "pr_cases": 8
   },
   {
@@ -4559,18 +4565,6 @@
    "cause": "drafts 1 \"dspark\" tokens, and its acceptance does not resolve: registry acceptance: the workload states no thinking mode, which selects the profile; state one ([off on]) or override the acceptance. State it with --speculative-acceptance-length or --speculative-acceptance",
    "cases": 4,
    "pr_cases": 0
-  },
-  {
-   "class": "coverage_gap",
-   "cause": "kernelmodel: deployment block_size is not stated, and vLLM v0.35.0+3b3ffc977c2a resolves it from the attention backends of the model's layers, which are not resolved for deepseek-v4.1-flash-1017: DeepSeek-V4.1 layers use their own sparse MLA and indexer backends (vllm/models/deepseek_v41), which the",
-   "cases": 4,
-   "pr_cases": 0
-  },
-  {
-   "class": "coverage_gap",
-   "cause": "kernelmodel: deployment block_size is not stated, and vLLM v0.35.0+3b3ffc977c2a resolves it from the attention backends of the model's layers, which are not resolved for deepseek-v4.1-flash: DeepSeek-V4.1 layers use their own sparse MLA and indexer backends (vllm/models/deepseek_v41), which the orac",
-   "cases": 4,
-   "pr_cases": 1
   },
   {
    "class": "coverage_gap",
@@ -5535,12 +5529,6 @@
   {
    "class": "coverage_gap",
    "cause": "block_size 16 on a DeepSeek-V4-family model: its sparse attention and indexer run 128-token kernel blocks on this part, so a stated size must be a multiple of it, and the engine refuses this layout at startup",
-   "cases": 1,
-   "pr_cases": 0
-  },
-  {
-   "class": "coverage_gap",
-   "cause": "block_size is not stated, and the stated attention_backend is not the one vLLM selects for every layer (the drafter mtp layers run DeepseekV4FlashMLAAttention, priced as vLLM's automatic selection (DeepseekV4FlashInferSM120Attention); the target csa128_hash_first_moe layers run DeepseekV4FlashMLAAtt",
    "cases": 1,
    "pr_cases": 0
   },
@@ -6525,6 +6513,7 @@
   "layouts-0013",
   "layouts-0015",
   "layouts-0017",
+  "layouts-0022",
   "layouts-0029",
   "layouts-0031",
   "layouts-beam-1.0-501b-a23b-fp8-00",
@@ -6552,6 +6541,12 @@
   "layouts-deepseek-v4-pro-0813-02",
   "layouts-deepseek-v4-pro-0813-05",
   "layouts-deepseek-v4-pro-0813-06",
+  "layouts-deepseek-v4.1-flash-05",
+  "layouts-deepseek-v4.1-flash-06",
+  "layouts-deepseek-v4.1-flash-1017-02",
+  "layouts-deepseek-v4.1-flash-1017-04",
+  "layouts-deepseek-v4.1-flash-1017-06",
+  "layouts-deepseek-v4.1-flash-1017-07",
   "layouts-gemma-4-26b-a4b-it-01",
   "layouts-gemma-4-26b-a4b-it-02",
   "layouts-gemma-4-26b-a4b-it-05",
@@ -6721,11 +6716,11 @@
   "layouts-qwen3.8-flash-next-nvfp4-radixark-08"
  ],
  "classes": {
-  "agrees": 1037,
-  "beyond_oracle_depth": 57,
+  "agrees": 1044,
+  "beyond_oracle_depth": 58,
   "cause_differs": 7933,
   "cause_is_blis_gap": 471,
-  "coverage_gap": 4273,
+  "coverage_gap": 4265,
   "no_recorded_verdict": 620
  }
 }

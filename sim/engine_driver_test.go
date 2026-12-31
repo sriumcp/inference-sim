@@ -356,6 +356,28 @@ func TestEngineDriver_AFirstTokenWaitsForTheOthersOfItsStep(t *testing.T) {
 	}
 }
 
+// However slowly tokens are handed on, a request's last token never reaches the client before its first.
+func TestEngineDriver_AResponseNeverEndsBeforeItsFirstToken(t *testing.T) {
+	for _, perToken := range []int64{0, 5, 90, 1000} {
+		eng, err := enginetest.NewFIFO(enginetest.FIFOConfig{MaxRunning: 8, TokenBudget: 128, StepBaseUs: 100, StepPerTokenUs: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := NewEngineDriver(eng, EngineDriverConfig{Horizon: 1 << 40, OutputTokenProcessingTime: perToken})
+		var reqs []*Request
+		for i := range 8 {
+			reqs = append(reqs, &Request{ID: string(rune('a' + i)), InputTokens: tokens(10), OutputTokens: tokens(1 + i%3)})
+			d.InjectArrival(reqs[i])
+		}
+		d.Run()
+		for _, r := range reqs {
+			if e2e := d.Metrics.RequestE2Es[r.ID]; e2e < float64(r.FirstTokenTime) {
+				t.Errorf("%d us a token, %s: the response ends at %v us, before its first token at %d", perToken, r.ID, e2e, r.FirstTokenTime)
+			}
+		}
+	}
+}
+
 // Acceptance is an input the host supplies (#2021 B3): a request verifying K drafts a step is
 // told α x K of them were accepted, by the compatibility engine's deterministic carry. With K = 3
 // and α = 0.5, the accepted counts alternate 1, 2, so the request finishes in fewer decode steps

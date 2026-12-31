@@ -2053,8 +2053,9 @@ func (d *EngineDriver) complete(r *driverReq, f engine.Finished, end int64) {
 	if len(req.OutputTokens) > 0 {
 		overhead = d.cfg.PostDecodeFixedOverhead
 	}
-	// By the time a request ends it is among the first its engine lists, so its last token waits for no other's.
-	e2e := req.FirstTokenTime - r.behind + itlSum + overhead
+	// By the time a request ends it is among the first its engine lists, so its last token waits for no other's. It is still
+	// handed on after the request's first token.
+	e2e := req.FirstTokenTime + max(itlSum-r.behind, 0) + overhead
 	var itl float64
 	if f.OutputTokens > 0 {
 		itl = float64(itlSum) / float64(max(f.OutputTokens-1, 1))
