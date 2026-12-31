@@ -439,6 +439,35 @@ func TestFinishWhileADecodePassIsInFlightRetiresTheRequest(t *testing.T) {
 	}
 }
 
+// The same holds for a request whose budget is the one token in flight: once the loop has gone round again, no batch that
+// runs on holds it.
+func TestFinishWhileTheOnlyTokenIsInFlightRetiresTheRequest(t *testing.T) {
+	tr, _ := load(t, "retract1")
+	cfg := tr.Config
+	cfg.EnableOverlap = true
+	e := newEngine(t, cfg)
+	if err := e.Add(engine.Request{ID: "x", Prompt: []int32{1, 2, 3, 4}, Output: outputOf(1, 9), MaxOutputTokens: 1}, 0); err != nil {
+		t.Fatal(err)
+	}
+	b, err := e.Schedule(1)
+	if err != nil || b.Empty() {
+		t.Fatalf("no pass in flight: %v %+v", err, b)
+	}
+	if next, err := e.Schedule(2); err != nil || !next.Empty() {
+		t.Fatalf("a pass was launched for a request with no token left to compute: %v %+v", err, next)
+	}
+	if err := e.Finish("x", engine.FinishAbort, 3); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.Complete(b.ID, engine.Outcome{}, 4)
+	if err != nil || len(res.Emitted) != 0 || len(res.FirstTokens) != 0 || len(res.Finished) != 0 {
+		t.Fatalf("the ended request showed output: %v %+v", err, res)
+	}
+	if got := e.Snapshot().KVBlocksUsed; got != 0 {
+		t.Fatalf("%d blocks in use after the only request ended", got)
+	}
+}
+
 // Ended before its first pass is scheduled, or after its last pass completed, a request leaves
 // quietly: it is never scheduled, or already reported finished.
 func TestFinishOutsideAPassIsQuiet(t *testing.T) {

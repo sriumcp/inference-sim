@@ -280,6 +280,11 @@ func (s *Scheduler) Finish(id string) {
 			end(r)
 		}
 	}
+	for _, b := range s.resultQueue { // a request whose only token is in flight is in no batch that runs on
+		for _, r := range b.Reqs {
+			end(r)
+		}
+	}
 	if s.chunkedReq != nil { // between two chunks a prefill-decode interval runs decodes, and neither batch holds it
 		end(s.chunkedReq)
 	}
