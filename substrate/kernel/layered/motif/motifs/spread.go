@@ -4,15 +4,29 @@ package motifs
 
 import "math"
 
-// Busiest is the keys a tile holds, on average, on the SM with the most work, where requests of mean keys on average and
-// longest at most are dealt to SMs in fixed order, tiles to each: longest for one tile, and nearer the mean the more tiles
-// add up. The requests' keys are taken as evenly spread about the mean (standard deviation (longest-mean)/sqrt 3), and the
-// sum of an SM's tiles as normal, whose expected maximum over sms draws is the usual extreme-value approximation.
-func Busiest(mean, longest, tiles, sms int64) int64 {
-	if longest <= mean || tiles <= 1 || sms <= 2 {
+// Busiest is the keys a block holds, on average, on the SM with the most work, where blocks of requests with mean keys on
+// average and longest at most are dealt to sms in fixed order, alike neighbours to each request (its heads): longest while
+// an SM has one block at most. The requests' keys are taken as evenly spread about the mean (standard deviation
+// (longest-mean)/sqrt 3) and the sum of an SM's blocks as normal. The SMs that get one block more than the others compete
+// among themselves, and neighbours that hold the same requests count once.
+func Busiest(mean, longest, blocks, alike, sms int64) int64 {
+	most := Cdiv(blocks, sms)
+	if longest <= mean || most <= 1 {
 		return max(mean, longest)
 	}
-	r := math.Sqrt(2 * math.Log(float64(sms)))
-	z := r - (math.Log(math.Log(float64(sms)))+math.Log(4*math.Pi))/(2*r)
-	return mean + int64(float64(longest-mean)*min(1, max(0, z)/math.Sqrt(3*float64(tiles))))
+	full := blocks - (most-1)*sms
+	keys := func(each, holders int64) float64 {
+		if holders <= 0 {
+			return 0
+		}
+		spread := float64(longest-mean) * math.Sqrt(Ratio(each, 3)) * expectedMax(Cdiv(holders, max(alike, 1)))
+		return min(float64(each*mean)+spread, float64(each*longest))
+	}
+	return int64(max(keys(most, full), keys(most-1, sms-full)) / float64(most))
+}
+
+// expectedMax is the expected largest of n standard normal draws, by Blom's formula.
+func expectedMax(n int64) float64 {
+	p := (float64(n) - 0.375) / (float64(n) + 0.25)
+	return math.Sqrt2 * math.Erfinv(2*p-1)
 }

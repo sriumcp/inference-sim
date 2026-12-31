@@ -62,7 +62,8 @@ type Runs struct {
 	RoutesTwice bool
 	// TritonKernels36: the OAI experts are triton_kernels v3.6.0's, with more routing launches and taller tiles (v0.18 to v0.21).
 	TritonKernels36 bool
-	// UntunedExperts: FlashInfer's autotuner does not run, so its default expert configuration serves.
+	// UntunedExperts: FlashInfer's autotuner does not run, so its default expert configuration serves. vLLM up to v0.19 switches it
+	// off around the MXFP4 experts alone (autotune(False), fused_moe/trtllm_moe.py), v0.21.0 for every kernel.
 	UntunedExperts bool
 	// TunesPowersOfTwo: the tuner times the experts at powers of two and a step runs the one below its tokens (FlashInfer up to
 	// 0.6.9, v0.21.0 and before). TunesToCapture: the MXFP4 experts are tuned up to the capture ceiling, not up to
@@ -146,16 +147,16 @@ const (
 	// v0.24.0. In the second it is fused with it.
 	BuildMiniMaxM3June11 = "minimax-m3-0611"
 	BuildMiniMaxM3June18 = "minimax-m3-0618"
-	// BuildFlashInfer068 is the pin with FlashInfer's MXFP4 experts on compute capability 10 as v0.21.0 ran them, its start-up
-	// tuning off by default (enable_flashinfer_autotune; on in v0.20.2 and v0.22.0): the default configuration serves.
+	// BuildFlashInfer068 is the pin with FlashInfer's MXFP4 experts on compute capability 10 as v0.17.0 to v0.19.1 and v0.21.0 ran
+	// them, not tuned (Runs.UntunedExperts): the default configuration serves.
 	BuildFlashInfer068 = "flashinfer-0.6.8"
-	// BuildTunesPowers and BuildTunesToCapture are the pin with FlashInfer's experts tuned as v0.17.0 to v0.20.2 and v0.22.0 to
+	// BuildTunesPowers and BuildTunesToCapture are the pin with FlashInfer's experts tuned as v0.20.0 to v0.20.2 and v0.22.0 to
 	// v0.27.0 tune them (Runs.TunesPowersOfTwo, Runs.TunesToCapture).
 	BuildTunesPowers    = "flashinfer-tunes-powers"
 	BuildTunesToCapture = "flashinfer-tunes-to-capture"
 	// BuildGptOssV016, BuildKimiK2v016 and BuildMiniMaxM2v016 are the pin with the layers of v0.16.0 and before, whose optimization levels leave
 	// fuse_allreduce_rms off (vllm/config/vllm.py OPTIMIZATION_LEVEL_02; v0.17.0 turns it on for tensor parallelism on
-	// Hopper and Blackwell): vLLM's own all-reduce, then the RMS norm. MiniMax-M2's also has BuildMiniMaxM2v022's layer.
+	// Hopper and Blackwell): vLLM's own all-reduce, then the RMS norm. gpt-oss's experts are not tuned. MiniMax-M2's also has BuildMiniMaxM2v022's layer.
 	BuildGptOssV016 = "gpt-oss-v0.16"
 	// BuildGptOssV016Fused, BuildGptOssV012Fused, BuildLlamaV012Fused and BuildKimiK2v016Fused are those releases' layers where the launch
 	// states the fusion itself (pass_config.fuse_allreduce_rms, enable_fi_allreduce_fusion before v0.13.0).
@@ -217,9 +218,9 @@ var builds = map[string]Build{
 	BuildMiniMaxM3v024:       {Head: "93d8f834dd8acf33eb0e2a75b2711b628cb6e226", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, RoutesPadding: true, ScalesExperts: true, FlashInfer: "0.6.13"}},
 	BuildMiniMaxM3June11:     {Head: "454b47db8", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, RoutesPadding: true, ScalesExperts: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildMiniMaxM3June18:     {Head: "8b00f4123", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, RoutesPadding: true, ScalesExperts: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
-	BuildGptOssV016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, TunesPowersOfTwo: true, TunesToCapture: true, AllReduceApart: true, PadsExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
-	BuildGptOssV016Fused:     {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, TunesPowersOfTwo: true, TunesToCapture: true, PadsExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
-	BuildGptOssV012Fused:     {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, TunesPowersOfTwo: true, TunesToCapture: true, PadsExperts: true, ClonesReduced: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildGptOssV016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, UntunedExperts: true, AllReduceApart: true, PadsExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildGptOssV016Fused:     {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, UntunedExperts: true, PadsExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildGptOssV012Fused:     {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, UntunedExperts: true, PadsExperts: true, ClonesReduced: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildLlamaV016:           {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, AllReduceApart: true, FlashInfer: cutlassLinears, NoSmallRouter: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildLlamaV012Fused:      {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, ClonesReduced: true, AttentionQuantizes: true, FlashInfer: cutlassLinears, NoSmallRouter: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildKimiK2v016:          {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, TunesPowersOfTwo: true, TunesToCapture: true, AllReduceApart: true, FlashInfer: cutlassLinears, NoSmallRouter: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},

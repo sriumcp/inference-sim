@@ -189,9 +189,11 @@ func (r Release) layers(u ReleaseUse) (ReleaseSetting, bool) {
 		switch {
 		case r.Minor <= 16:
 			return build("allreduce_norm_fusion", BuildGptOssV016, fuse)
+		case r.Minor <= 19 && u.Capability == blackwell:
+			return build("flashinfer_experts", BuildFlashInfer068, "vLLM source by release: the MXFP4 experts call FlashInfer under autotune(False) (fused_moe/trtllm_moe.py v0.16.0 to v0.18.0, fused_moe/experts/trtllm_mxfp4_moe.py v0.19.0); v0.20.0 passes _is_fi_autotuning")
 		case r.Minor == 21 && u.Capability == blackwell:
-			return build("flashinfer_experts", BuildFlashInfer068, "InferenceX server logs: v0.21.0 \"Skipping FlashInfer autotune because it is disabled\"; v0.15.1, v0.20.2 and v0.22.0 run it")
-		case r.Minor <= 20 && u.Capability == blackwell:
+			return build("flashinfer_experts", BuildFlashInfer068, "InferenceX server logs: v0.21.0 \"Skipping FlashInfer autotune because it is disabled\"; v0.20.2 and v0.22.0 run it")
+		case r.Minor == 20 && u.Capability == blackwell:
 			return build("flashinfer_experts", BuildTunesPowers, tuner)
 		case r.Minor >= 22 && r.Minor <= 27 && u.Capability == blackwell:
 			return build("flashinfer_experts", BuildTunesToCapture, tuner)

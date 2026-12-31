@@ -79,7 +79,7 @@ func TRTDecode(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFact
 	if kind != tilePair {
 		blocks *= motifs.Cdiv(s.N, values)
 	}
-	keys := motifs.Busiest(s.K, longest, motifs.Cdiv(blocks, sms), min(units, sms))
+	keys := motifs.Busiest(s.K, longest, blocks, blocks/s.Batch, sms)
 	steps := float64(t.KeyStep / trtform.KeyTile * motifs.Cdiv(motifs.Cdiv(keys, t.KeyStep), split))
 	w := motif.NewWork()
 	w.Grid, w.Units, w.Occ, w.Graph = float64(sms), float64(sms), 1, motifs.Graph(&s)

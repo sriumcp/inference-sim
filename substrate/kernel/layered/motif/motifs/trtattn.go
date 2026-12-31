@@ -70,7 +70,8 @@ func trtDecode(s *motif.Shape, hq, hkv, sms int64) motif.Work {
 	}
 	split := SplitKeys(longest, t.KeyStep, units, sms)
 	tiles := Cdiv(units*split, sms)
-	steps := float64(t.KeyStep / trtform.KeyTile * Cdiv(Cdiv(Busiest(k, longest, tiles, min(units, sms)), t.KeyStep), split))
+	most := Busiest(k, longest, units*split, hkv*Cdiv(rows, t.Rows)*split, sms)
+	steps := float64(t.KeyStep / trtform.KeyTile * Cdiv(Cdiv(most, t.KeyStep), split))
 	pair := 2 * s.N * int64(s.In.Bits()) / 8 // a token's key and value bytes in a head
 	w := motif.NewWork()
 	w.Grid, w.Units, w.Occ, w.Graph = float64(sms), float64(sms), 1, Graph(s)
