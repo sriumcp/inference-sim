@@ -159,6 +159,11 @@ type Release struct {
 	// requires sgl-deep-gemm 0.1.4.post1, whose kernel reads longer splits of the keys ahead, for as many rows as fill a tile
 	// (impls/sm100_mqa_logits.cuh).
 	ScoresRowsApart, ScoresKeysInPairs bool
+	// SettlesEagerly: after a verify the worker accepts its tokens, commits them and builds the drafter's next inputs with one
+	// eager torch operator after another (speculative/eagle_worker_common.py run_eagle_verify, eagle_worker_v2.py
+	// _draft_extend_for_decode); v0.5.22 does so in fused kernels, which the plan states (kernels/ops/speculative/eagle.py
+	// prepare_verify_commit_outputs).
+	SettlesEagerly bool
 	// FewTokenGate is what the DeepSeek family's gate, and from v0.5.22 MiniMax M3's (M3WholeGate: before it), runs at up to 16
 	// tokens: DeepSeek's own kernel at the width it is written for (GateOneWidth), from v0.5.20 a product for most widths
 	// (GateTiny, kernels/ops/gemm/tiny_gemm.py), and from v1.0.0 that with a form on mma.sync beside it (GateTinyTensor).
@@ -310,6 +315,7 @@ var changes = []change{
 	{"", "v0.5.15", func(r *Release) { r.NoFlashInferPrefill, r.SerialQuantizer = true, true }, "", ""},
 	{"", "v0.5.12", func(r *Release) { r.ScoresRowsApart = true }, "", ""},
 	{"", "v0.5.15", func(r *Release) { r.ScoresKeysInPairs = true }, "", ""},
+	{"", "v0.5.21", func(r *Release) { r.SettlesEagerly = true }, "", ""},
 	{"", "v0.5.16", func(r *Release) { r.SerialLatentDecode = true }, "", ""},
 	{"v0.5.15", "v0.5.15", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha", "dsa"} }, "", ""},
 	{"v0.5.16", "v0.5.22", func(r *Release) { r.AllReduceBuild = AllReduceV16 }, "", "20261016"},
