@@ -54,6 +54,10 @@ type Runs struct {
 	// SerialDeepGEMM: DeepGEMM's kernels and the quantizer before them are no dependent launches; v0.24.0 makes them so
 	// (utils/deep_gemm.py _apply_pdl, per_token_group_quant.cu).
 	SerialDeepGEMM bool
+	// ScoresKeysInPairs: the sparse attention's index scores its cached keys with DeepGEMM's first Blackwell kernel
+	// (impls/sm100_fp8_paged_mqa_logits.cuh); v0.27.0 takes DeepGEMM e21c821f, whose kernel reads longer splits of the keys
+	// ahead (impls/sm100_mqa_logits.cuh; cmake/external_projects/deepgemm.cmake).
+	ScoresKeysInPairs bool
 	// SerialBlockQuantizer: nor is the block-FP8 quantizer that writes fp32 scales, as Hopper's DeepGEMM reads them; v0.26.0 makes it so.
 	SerialBlockQuantizer bool
 	// SerialHyperConn: nor are the hyper-connection kernels; v0.23.0 makes them so (kernels/mhc/tilelang_kernels.py ENABLE_PDL).
@@ -232,15 +236,15 @@ var builds = map[string]Build{
 	BuildMiniMaxM2v016:       {Head: "89a77b10846fd96273cce78d86d2556ea582d26e", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, TunesPowersOfTwo: true, TunesToCapture: true, AllReduceApart: true, QKNormApart: true, LinearGate: true, CutlassExperts: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildMiniMaxM2v022QK:     {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, RoutesPadding: true, LinearGate: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildMiniMaxM2v020:       {Head: "bc150f50299199599673614f80d12a196f377655", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, RoutesPadding: true, TunesPowersOfTwo: true, TunesToCapture: true, QKNormApart: true, LinearGate: true, PacksExpertsInTorch: true, FlashInfer: cutlassLinears, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
-	BuildDeepSeekV4v021:      {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, MarlinGroupBlocks: true, UntunedExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true, SerialHyperConn: true}},
-	BuildDeepSeekV4v020:      {Head: "88d34c6409e9fb3c7b8ca0c04756f061d2099eb1", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, MarlinGroupBlocks: true, TunesPowersOfTwo: true, TunesToCapture: true, SerialDeepGEMM: true, SerialBlockQuantizer: true, SerialHyperConn: true}},
-	BuildDeepSeekV4v026:      {Head: "568afb3a13806beb53bb2e6bd518269357b237c0", Runs: Runs{BalancesBySnapshot: true, TunesToCapture: true, RoutesPadding: true, SerialBlockQuantizer: true}},
-	BuildDeepSeekV4v022:      {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, MarlinGroupBlocks: true, TunesToCapture: true, RoutesPadding: true, SerialDeepGEMM: true, SerialBlockQuantizer: true, SerialHyperConn: true}},
-	BuildDeepSeekV4v023:      {Head: "v0.23.0", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, MarlinGroupBlocks: true, TunesToCapture: true, RoutesPadding: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
+	BuildDeepSeekV4v021:      {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{ScoresKeysInPairs: true, BalancesBySnapshot: true, FixedScanStart: true, MarlinGroupBlocks: true, UntunedExperts: true, SerialDeepGEMM: true, SerialBlockQuantizer: true, SerialHyperConn: true}},
+	BuildDeepSeekV4v020:      {Head: "88d34c6409e9fb3c7b8ca0c04756f061d2099eb1", Runs: Runs{ScoresKeysInPairs: true, BalancesBySnapshot: true, FixedScanStart: true, MarlinGroupBlocks: true, TunesPowersOfTwo: true, TunesToCapture: true, SerialDeepGEMM: true, SerialBlockQuantizer: true, SerialHyperConn: true}},
+	BuildDeepSeekV4v026:      {Head: "568afb3a13806beb53bb2e6bd518269357b237c0", Runs: Runs{ScoresKeysInPairs: true, BalancesBySnapshot: true, TunesToCapture: true, RoutesPadding: true, SerialBlockQuantizer: true}},
+	BuildDeepSeekV4v022:      {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{ScoresKeysInPairs: true, BalancesBySnapshot: true, FixedScanStart: true, MarlinGroupBlocks: true, TunesToCapture: true, RoutesPadding: true, SerialDeepGEMM: true, SerialBlockQuantizer: true, SerialHyperConn: true}},
+	BuildDeepSeekV4v023:      {Head: "v0.23.0", Runs: Runs{ScoresKeysInPairs: true, BalancesBySnapshot: true, FixedScanStart: true, MarlinGroupBlocks: true, TunesToCapture: true, RoutesPadding: true, SerialDeepGEMM: true, SerialBlockQuantizer: true}},
 	BuildFlashInfer068:       {Head: "ad7125a431e176d4161099480a66f0169609a690", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, UntunedExperts: true}},
 	BuildTunesPowers:         {Head: "88d34c6409e9fb3c7b8ca0c04756f061d2099eb1", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, TunesPowersOfTwo: true, TunesToCapture: true}},
 	BuildTunesToCapture:      {Head: "0decac0d96c42b49572498019f0a0e3600f50398", Runs: Runs{BalancesBySnapshot: true, FixedScanStart: true, TunesToCapture: true}},
-	BuildDeepSeekV4v025:      {Head: "v0.25.1", Runs: Runs{BalancesBySnapshot: true, MarlinGroupBlocks: true, TunesToCapture: true, RoutesPadding: true, SerialBlockQuantizer: true}},
+	BuildDeepSeekV4v025:      {Head: "v0.25.1", Runs: Runs{ScoresKeysInPairs: true, BalancesBySnapshot: true, MarlinGroupBlocks: true, TunesToCapture: true, RoutesPadding: true, SerialBlockQuantizer: true}},
 }
 
 // RunsPinMegaMoE is whether the named build launches DeepGEMM's MegaMoE as the pin does.

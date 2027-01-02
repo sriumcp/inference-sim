@@ -307,11 +307,19 @@ func indexerQuery(o *forward.Lowerer, l *plan.LoweredLayer, c *op.Counts, dst []
 		motif.Shape{M: t, N: nh, K: hd, Flags: attnGraph(l, c.Launch)})), nil
 }
 
+// splitKeys is the flag of an entry whose paged logits run on DeepGEMM's later Blackwell kernel.
+func splitKeys(l *plan.LoweredLayer) uint32 {
+	if l.Shape.Window&shapeflag.SplitKeys != 0 {
+		return mcsa.FlagSplitKeys
+	}
+	return 0
+}
+
 // sparseIndexer (SparseAttnIndexer): the top-k buffer's clear; prefill rows: the indexer key gather,
 // DeepGEMM's ragged fp8 logits and top_k_per_row_prefill; decode rows: DeepGEMM's paged fp8 logits and
 // cooperative_topk (<= 32 rows) or persistent_topk. Entry Shape Heads the indexer heads, HeadDim its
 // head dim, M the top-k, K the tokens a key covers (0: indexRatio), Format a 4-bit key's (FP4Keys), Window PairedRows where the logits
-// kernel takes a verify's rows in pairs, KVHeads TokenRows or PromptRows; row DeepGEMM's.
+// kernel takes a verify's rows together and SplitKeys where it is DeepGEMM's later one, KVHeads TokenRows or PromptRows; row DeepGEMM's.
 func sparseIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	nh, hd, k := int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.M)
 	if nh <= 0 || hd <= 0 || k <= 0 {
@@ -329,7 +337,7 @@ func sparseIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []
 	t := max(o.Padded(&s.Counts), 1)
 	g := attnGraph(l, s.Launch)
 	if l.Shape.KVHeads == shapeflag.TokenRows {
-		return append(dst, tokenRowsIndex(s, dg, st, motif.Shape{N: nh, K: hd, Flags: g}, keysFlag(l), k)...), nil
+		return append(dst, tokenRowsIndex(s, dg, st, motif.Shape{N: nh, K: hd, Flags: g}, keysFlag(l), splitKeys(l), k)...), nil
 	}
 	if l.Shape.KVHeads == shapeflag.PromptRows {
 		tr, err := row(o, Triton)
@@ -338,7 +346,7 @@ func sparseIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []
 		}
 		rows, prompts := parted(o, s, k*indexRatio)
 		if rows != nil {
-			dst = append(dst, tokenRowsIndex(rows, dg, st, motif.Shape{N: nh, K: hd, Flags: g}, keysFlag(l), k)...)
+			dst = append(dst, tokenRowsIndex(rows, dg, st, motif.Shape{N: nh, K: hd, Flags: g}, keysFlag(l), splitKeys(l), k)...)
 		}
 		return append(dst, promptIndex(prompts, s.Launch == plan.LaunchEager, tr, dg, st, motif.Shape{N: nh, K: hd, Flags: g}, keysFlag(l), k)...), nil
 	}
@@ -362,10 +370,11 @@ func sparseIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []
 		paged := motif.Shape{M: geo.Bd, N: nh, K: hd, Batch: length, Flags: g | keys}
 		if geo.Reqs < geo.Bd { // a verify's rows read one request's keys
 			paged.Groups = geo.Reqs
-			if l.Shape.Window == shapeflag.PairedRows {
+			if l.Shape.Window&shapeflag.PairedRows != 0 {
 				paged.Flags |= mcsa.FlagPairedRows
 			}
 		}
+		paged.Flags |= splitKeys(l)
 		dst = append(dst, tagged(dg, dispatch.ProblemAttention, mcsa.KernelMQAPaged, paged))
 		if geo.Bd <= coopMaxRows {
 			cs := int64(4)

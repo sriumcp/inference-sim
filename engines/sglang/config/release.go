@@ -153,6 +153,12 @@ type Release struct {
 	// grows with the context; v0.5.15 runs DeepSeek-V4's top-k on decodes and verifies, a cluster of CTAs a row, and v0.5.19 on
 	// prefills (OneCTAPrefillTopK; layers/attention/dsa/dsa_topk_backend.py topk_transform).
 	OneCTATopK, OneCTAPrefillTopK bool
+	// ScoresRowsApart: the sparse attention's index scores each row of a verify on its own, reading the keys again for each;
+	// on Blackwell v0.5.13 hands DeepGEMM a request's rows together (layers/attention/nsa/nsa_indexer.py use_dg_native).
+	// ScoresKeysInPairs: DeepGEMM's Blackwell kernel for it is the first one (impls/sm100_fp8_paged_mqa_logits.cuh); v0.5.16
+	// requires sgl-deep-gemm 0.1.4.post1, whose kernel reads longer splits of the keys ahead, for as many rows as fill a tile
+	// (impls/sm100_mqa_logits.cuh).
+	ScoresRowsApart, ScoresKeysInPairs bool
 	// FewTokenGate is what the DeepSeek family's gate, and from v0.5.22 MiniMax M3's (M3WholeGate: before it), runs at up to 16
 	// tokens: DeepSeek's own kernel at the width it is written for (GateOneWidth), from v0.5.20 a product for most widths
 	// (GateTiny, kernels/ops/gemm/tiny_gemm.py), and from v1.0.0 that with a form on mma.sync beside it (GateTinyTensor).
@@ -302,6 +308,8 @@ var changes = []change{
 	}, "", ""},
 	{"v0.5.14", "v0.5.14", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha"} }, "", ""},
 	{"", "v0.5.15", func(r *Release) { r.NoFlashInferPrefill, r.SerialQuantizer = true, true }, "", ""},
+	{"", "v0.5.12", func(r *Release) { r.ScoresRowsApart = true }, "", ""},
+	{"", "v0.5.15", func(r *Release) { r.ScoresKeysInPairs = true }, "", ""},
 	{"", "v0.5.16", func(r *Release) { r.SerialLatentDecode = true }, "", ""},
 	{"v0.5.15", "v0.5.15", func(r *Release) { r.LengthsOnGPU = []string{"triton", "trtllm_mla", "trtllm_mha", "dsa"} }, "", ""},
 	{"v0.5.16", "v0.5.22", func(r *Release) { r.AllReduceBuild = AllReduceV16 }, "", "20261016"},

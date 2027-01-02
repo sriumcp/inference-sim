@@ -38,3 +38,44 @@ func TestPagedLogitsShareAVerifysKeys(t *testing.T) {
 		}
 	}
 }
+
+// GIVEN rows that score the same request's keys on DeepGEMM's later Blackwell kernel
+// WHEN the engine hands them over together, or each as a request
+// THEN together they read the keys once for as many rows as fill a tile of 128 row-head pairs, and score as many pairs; the
+// splits are shared evenly, so no SM has more than one over the mean; and a 4-bit key moves half the payload.
+func TestSplitKeysShareATile(t *testing.T) {
+	env := &motif.Env{SMs: 148}
+	run := func(rows, heads, keys, reqs int64, flags uint32) motif.Work {
+		w, err := MQAPaged(facts.Instance{}, motif.Shape{M: rows, N: heads, K: 128, Batch: keys, Groups: reqs, Flags: flags | FlagSplitKeys}, motif.Load{}, facts.KernelFacts{}, env, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w[0]
+	}
+	record := int64(128 + 4)
+	for _, heads := range []int64{32, 64} {
+		for _, keys := range []int64{200, 10000, 335000} {
+			one := run(1, heads, keys, 0, 0)
+			for rows := int64(2); rows <= 5; rows++ {
+				together, apart := run(rows, heads, keys, 1, FlagPairedRows), run(rows, heads, keys, 1, 0)
+				walks := (rows*heads + 127) / 128
+				stored := (keys + 383) / 384 * 384
+				if extra := together.L2 - together.HBM; extra != float64((walks-1)*stored*record) {
+					t.Errorf("%d rows of %d heads, %d keys: %g bytes come from L2 again, want %d walks", rows, heads, keys, extra, walks-1)
+				}
+				if extra := apart.L2 - apart.HBM; extra != float64((rows-1)*stored*record) {
+					t.Errorf("%d rows of %d heads apart, %d keys: %g bytes come from L2 again, want %d walks", rows, heads, keys, extra, rows-1)
+				}
+				if a, b := together.CC*together.Units*together.Skew, one.CC*one.Units*one.Skew; a <= b {
+					t.Errorf("%d rows of %d heads: %g operations, no more than one row's %g", rows, heads, a, b)
+				}
+			}
+			if one.Units > 148 || one.Skew < 1 || one.Skew > 2 {
+				t.Errorf("%d heads, %d keys: %g SMs, the busiest %g times the mean", heads, keys, one.Units, one.Skew)
+			}
+			if fp4 := run(1, heads, keys, 0, FlagFP4Keys); fp4.HBM >= one.HBM || fp4.TCFP8*2 != one.TCFP8 || fp4.UChain >= one.UChain {
+				t.Errorf("%d heads, %d keys: 4-bit keys %+v, 8-bit %+v", heads, keys, fp4, one)
+			}
+		}
+	}
+}

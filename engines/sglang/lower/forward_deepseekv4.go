@@ -85,6 +85,9 @@ func lowerDeepseekV4(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chi
 	}
 	f.deepseekForward = deepseekForward{into: &p.Forward, mode: shapeflag.SeparateSelection, aligned: shapeflag.ActFP8Group, expertsRow: rowTRTExperts, p: p, tp: tp, attnTP: par.AttnTPSize,
 		dp: dp, ep: max(a.EpSize, 1), fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize}
+	if major == 10 && !rel.ScoresKeysInPairs {
+		f.scoring = shapeflag.SplitKeys
+	}
 	if f.ep > 1 && !mega {
 		f.mode |= shapeflag.OwnTokens
 		f.scatter = shapeflag.ScattersInOne
@@ -160,6 +163,7 @@ type deepseekV4Forward struct {
 	major     int               // the GPU's compute capability, 9 or 10
 	mega      bool              // the routed experts run on MegaMoE, split over the data-parallel ranks
 	megaMode  int               // MegaMoE's bits of the experts' entry
+	scoring   int               // the kernel that scores the index's cached keys (shapeflag.SplitKeys)
 	rows      int               // which new tokens are query rows of their own (shapeflag.TokenRows, PromptRows)
 	keys      units.QuantFormat // the index's cached keys, where they are 4-bit (enable_deepseek_v4_fp4_indexer)
 }
@@ -377,7 +381,7 @@ func (f *deepseekV4Forward) attention(i int, kind *model.LayerKind) error {
 		// (compressor.py forward_compress).
 		launch(index, rowJIT, ix.HeadDim, ix.HeadDim*bf16Bytes, ix.HeadDim*bf16Bytes, dsv4StoreOps)
 		launch(index, rowJIT, ix.HeadDim, ix.HeadDim*bf16Bytes, ix.HeadDim*bf16Bytes, hadamardOps)
-		on(index, f.entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, M: att.IndexTopK, KVHeads: f.rows, Format: f.keys}, false))
+		on(index, f.entry(i, plan.RoleSparseIndexer, rowDeepGEMM, plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, M: att.IndexTopK, Window: f.scoring, KVHeads: f.rows, Format: f.keys}, false))
 	}
 	if att.CompressRatio > 0 {
 		wkv, save := gemm("compressor_fused_wkv_wgate"), state("compressor_save_state")

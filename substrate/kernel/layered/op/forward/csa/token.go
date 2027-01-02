@@ -179,6 +179,9 @@ func tokenIndex(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 				paged.Flags |= mcsa.FlagPairedRows
 			}
 		}
+		if l.Shape.K&shapeflag.TokenSplitKeys != 0 {
+			paged.Flags |= mcsa.FlagSplitKeys
+		}
 		dst = append(dst, tagged(dg, dispatch.ProblemAttention, mcsa.KernelMQAPaged, paged))
 		if d.Tokens > clusterRows {
 			dst = append(dst, tagged(st, dispatch.ProblemReduction, mcsa.KernelTopKPerRow, motif.Shape{M: d.Tokens, N: chosen, Batch: mcsa.Bits(float64(length)), Flags: g}))

@@ -58,13 +58,17 @@ const (
 	// FlagAfterFused: the big fuse follows mhc_fused_tilelang (its fixed split count), not the
 	// DeepGEMM prenorm GEMM (whose split count it reads).
 	FlagAfterFused
-	// FlagPairedRows: the paged logits kernel scores a request's rows two at a time (MQAPaged).
-	FlagPairedRows
+	_ // motifs.FlagWindowed, by which a rule tells an attention over a window from a kernel's name
 	// FlagFP4Keys: the indexer's cached keys hold 4-bit values (MQARagged, MQAPaged).
 	FlagFP4Keys
 	// FlagTriton: the compressor and the prefill's cache gather are Triton kernels (vLLM up to v0.21), not CuTe DSL ones
 	// (CompressStore, ChunkStream; csa/triton.go).
 	FlagTriton
+	// FlagSplitKeys: DeepGEMM's later Blackwell kernel scores the paged rows (MQAPaged, splitKeys).
+	FlagSplitKeys
+	// FlagPairedRows: the paged logits kernel scores a request's rows together, two at a time or, in the later kernel, as many
+	// as fill a tile (MQAPaged).
+	FlagPairedRows
 )
 
 // Launch geometry, as round 3 states it from the kernels' sources (counts and integers).
@@ -72,6 +76,9 @@ const (
 	prenormBlockM, prenormBlockK, prenormAlignN = 64, 64, 16 // sm90_tf32_hc_prenorm_gemm.hpp:71-110
 	fusedSplits                                 = 4          // hidden 7168 > 4096 (mhc_fused_tilelang)
 	mqaBlockQH, mqaBlockKV                      = 128, 256   // smxx_fp8_mqa_logits.hpp:93-98; paged split_kv 256
+	splitKV, splitTile                          = 384, 128   // sm100_mqa_logits.hpp kMQALogitsSplitKV; a tile's (row, head) pairs, and its keys
+	splitStages, splitStagesFP4                 = 3, 8       // MQALogitsConfig num_kv_stages
+	splitRowOps, splitOps                       = 6, 12      // a score's ops beside a cast and a product for each two heads (sum, scale, address, store); a split's waits, a thread
 	topkBins, topkBits                          = 2048, 11   // per-row histogram top-k (sampler.cu:330-545)
 	coopSmem                                    = 4096       // cooperative_topk per-CTA merge work
 	fmlaBlock                                   = 64         // FlashMLA B_H / TOPK_BLOCK_SIZE
@@ -325,6 +332,9 @@ func MQAPaged(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts
 	if b <= 0 || nh <= 0 || hd <= 0 || ctx < 0 {
 		return dst, fmt.Errorf("paged mqa logits: rows %d, heads %d, head dim %d, context %d", b, nh, hd, ctx)
 	}
+	if s.Flags&FlagSplitKeys != 0 {
+		return append(dst, splitKeys(s, int64(env.SMs))), nil
+	}
 	sms := int64(env.SMs)
 	reqs, tasks, wide := b, b, int64(1) // tasks per block of keys, rows a task multiplies
 	if s.Groups > 0 {
@@ -357,6 +367,46 @@ func MQAPaged(_ facts.Instance, s motif.Shape, _ motif.Load, _ facts.KernelFacts
 	w.L2 = float64(max(l2, hbm))
 	w.Graph = motifs.Graph(&s)
 	return append(dst, w), nil
+}
+
+// splitKeys is MQAPaged on DeepGEMM's later Blackwell kernel (csrc/jit_kernels/impls/sm100_mqa_logits.hpp and
+// deep_gemm/include/deep_gemm/impls/sm100_mqa_logits.cuh, sgl-deep-gemm 0.1.4 and DeepGEMM e21c821f): one program an SM, which
+// takes an even share of the splits of keys. A split is read once for a block of as many rows of its request as fill a tile
+// (FlagPairedRows; without it the engine hands over each row as a request),
+// and one warpgroup scores each of its tiles of keys. A dedicated warp loads the splits ahead, as many as there are stages,
+// so the math never waits for a page's address.
+func splitKeys(s motif.Shape, sms int64) motif.Work {
+	rows, nh, hd := s.M, s.N, s.K
+	reqs := rows // that hold keys of their own
+	if s.Groups > 0 {
+		reqs = s.Groups
+	}
+	tasks, blocks := rows, int64(1) // walks over a request's keys, and the blocks of rows one walk scores
+	if s.Flags&FlagPairedRows != 0 {
+		tasks, blocks = reqs, cdiv(cdiv(rows, reqs), max(splitTile/nh, 1))
+	}
+	each := max(cdiv(s.Batch, splitKV), 1)
+	splits := tasks * each
+	units := min(splits, sms)
+	per := float64(splits) / float64(units)
+	record, halves := indexKeys(hd, s.Flags)
+	stages := int64(splitStages)
+	if s.Flags&FlagFP4Keys != 0 {
+		stages = splitStagesFP4
+	}
+	scores := rows * each * splitKV * 4
+	queries := rows * nh * (hd + 4)
+	w := motif.NewWork()
+	w.Grid, w.Units = float64(units), float64(units)
+	w.TCFP8 = per * float64(blocks*halves*splitTile*hd*splitKV)
+	w.CC = per * splitKV * (float64(rows*(nh+splitRowOps))/float64(tasks) + float64(blocks*splitOps))
+	w.ILP = 4
+	w.UChain = ratio(per*float64(blocks), 1, stages)
+	w.Skew = float64(cdiv(splits, units)) / per
+	w.HBM = float64(reqs*each*splitKV*record + scores + queries)
+	w.L2 = float64(splits*blocks*splitKV*record + scores + queries)
+	w.Graph = motifs.Graph(&s)
+	return w
 }
 
 // TopKPerRow (lower_sparse.topk_per_row, one histogram step). Shape: M rows, N top-k, Batch each

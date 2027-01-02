@@ -211,6 +211,10 @@ const (
 // PairedRows is a sparseIndexer entry's Shape.Window where the paged-logits kernel scores a request's rows two at a time.
 const PairedRows = 2
 
+// SplitKeys joins it where DeepGEMM's later Blackwell kernel scores them, in long splits of the keys and as many rows together
+// as fill a tile (impls/sm100_mqa_logits.cuh, from DeepGEMM e21c821f and sgl-deep-gemm 0.1.4.post1).
+const SplitKeys = 4
+
 // Bits of an index entry's Shape.Window.
 const (
 	// IndexSplitScale: the head weights are scaled in two launches.
@@ -224,6 +228,10 @@ const (
 	// the parts; 0 is the whole index.
 	IndexPartShift = 3
 	IndexPart      = 7 << IndexPartShift
+	// IndexPairedRows: the paged scores take a verify's rows together, so its keys are read once a pair of rows
+	// (nsa_indexer.py use_dg_native); IndexSplitKeys: in DeepGEMM's later Blackwell kernel, which takes as many as fill a tile.
+	IndexPairedRows = 1 << 6
+	IndexSplitKeys  = 1 << 7
 )
 
 // The parts of an index, in the order they run.
@@ -369,6 +377,7 @@ const CommitFoldsRecord = 2
 // The token-wise sparse attention entries (plan.RoleTokenIndex, plan.RoleTokenAttention).
 
 // A token_index entry's Shape.K is bits. TokenPairedRows: the paged-logits kernel multiplies a verify's rows two a block.
+// TokenSplitKeys: DeepGEMM's later Blackwell kernel does (SplitKeys).
 // TokenSkipsWhole: a step of prompts alone, all within the top-k and with no graph, scores nothing, since the attention
 // reads every row of them. TokenFirstPass: a drafter's passes after its first read the rows the first one chose. TokenWide:
 // the cooperative top-k has clusters of sixteen programs for a few rows (compute capability 10). An entry that pools its keys
@@ -378,6 +387,7 @@ const (
 	TokenSkipsWhole = 2
 	TokenFirstPass  = 4
 	TokenWide       = 8
+	TokenSplitKeys  = 16
 )
 
 // TokenRemapped, in a token_attention entry's Shape.Experts above the ranks (TokenRanks) that split a long prompt's tokens,

@@ -422,13 +422,18 @@ func (f *forwardBuilder) dsv4FFN(entry entryFunc, i int, kind *model.LayerKind, 
 }
 
 // pairedRows is the indexer entry's Shape.Window: how DeepGEMM's paged logits score a verify's rows. vLLM hands Hopper one
-// row at a time (v1/attention/backends/mla/indexer.py use_flattening) except for a verify of two; Blackwell's kernel takes them in pairs.
+// row at a time (v1/attention/backends/mla/indexer.py use_flattening) except for a verify of two; Blackwell's kernel takes
+// them in pairs, or from v0.27.0 as many together as fill a tile (shapeflag.SplitKeys).
 func (f *forwardBuilder) pairedRows() int {
+	split := 0
+	if computeCapability10(f.arch) && !f.build.ScoresKeysInPairs {
+		split = shapeflag.SplitKeys
+	}
 	s := f.eng.Speculative
 	if s == nil || s.NumSpecTokens <= 0 || !computeCapability10(f.arch) && s.NumSpecTokens != 1 {
-		return 0
+		return split
 	}
-	return shapeflag.PairedRows
+	return split | shapeflag.PairedRows
 }
 
 // roleNode is the layer's node of role.

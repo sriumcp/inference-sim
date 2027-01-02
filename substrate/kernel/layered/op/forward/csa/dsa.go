@@ -111,7 +111,7 @@ func meanOf(sum, n int64) int64 { return mcsa.Bits(div(sum, n)) }
 // dsaIndexer (RoleDSAIndexer). Shape: Heads and HeadDim the indexer's, M the top-k, N the query latent width its query
 // projection reads, K the hidden size, Format the query projection's weights, KVHeads the tokens one cached key pools
 // (SGLang's kpool indexer, layers/attention/dsa/dsa_indexer_kpool.py@v0.5.22; at most 1: every token has a key), Window what the engine's release does (IndexSplitScale,
-// IndexPagedTopK, IndexRaggedTopK). A step that decodes runs the paged logits
+// IndexPagedTopK, IndexRaggedTopK, IndexPairedRows, IndexSplitKeys). A step that decodes runs the paged logits
 // whatever the context; a prefill step whose requests all fit in the top-k only projects and stores its keys.
 func dsaIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.Problem) ([]op.Problem, error) {
 	nh, hd, k, ql, h := int64(l.Shape.Heads), int64(l.Shape.HeadDim), int64(l.Shape.M), int64(l.Shape.N), int64(l.Shape.K)
@@ -213,7 +213,15 @@ func dsaIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 	}
 	if bd > 0 {
 		length := max(ctx/pool, 1)
-		dst = append(dst, tagged(dg, dispatch.ProblemAttention, mcsa.KernelMQAPaged, motif.Shape{M: bd, N: nh, K: hd, Batch: length, Flags: g}))
+		paged := motif.Shape{M: bd, N: nh, K: hd, Batch: length, Flags: g}
+		if reqs := requests(s); l.Shape.Window&shapeflag.IndexPairedRows != 0 && reqs < bd {
+			paged.Groups = reqs
+			paged.Flags |= mcsa.FlagPairedRows
+		}
+		if l.Shape.Window&shapeflag.IndexSplitKeys != 0 {
+			paged.Flags |= mcsa.FlagSplitKeys
+		}
+		dst = append(dst, tagged(dg, dispatch.ProblemAttention, mcsa.KernelMQAPaged, paged))
 		if ctx > k {
 			switch {
 			case l.Shape.Window&shapeflag.IndexPagedTopK == 0:
@@ -244,10 +252,10 @@ func dsaIndexer(o *forward.Lowerer, l *plan.LoweredLayer, s *op.Shape, dst []op.
 	return dst, nil
 }
 
-// dsaKey: the padded tokens, the paged rows and their mean context, and the prefill's Spans.
+// dsaKey: the padded tokens, the paged rows and their mean context, the prefill's Spans, and the rows' requests.
 func dsaKey(o *forward.Lowerer, _ *plan.LoweredLayer, s *op.Shape) (op.ContextKey, bool) {
 	bd, ctx, sp := Paged(s, dsaTop(o))
-	return op.ContextKey{o.Padded(&s.Counts), bd, ctx, sp.Tokens, sp.Pairs, sp.Long, sp.LongPairs, sp.Longest, sp.Rows}, true
+	return op.ContextKey{o.Padded(&s.Counts), bd, ctx, sp.Tokens, sp.Pairs, sp.Long, sp.LongPairs, sp.Longest, sp.Rows, requests(s)}, true
 }
 
 // indexer is the plan's first sparse attention index, one shape for the model.

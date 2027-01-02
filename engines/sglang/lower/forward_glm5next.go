@@ -59,7 +59,7 @@ func lowerGlm5Next(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	}
 	f := glm5NextForward{V: g.Global.VocabSize, state: plan.DtypeFP32, tracks: !a.DisableRadixCache, records: a.EnableLinearReplayssmSpec && p.Drafts.Chain > 0}
 	f.deepseekForward = deepseekForward{into: &p.Forward, mode: shapeflag.OwnTokens, expertsRow: rowTRTExperts, attentionRow: rowTRTAttention, p: p, tp: tp, attnTP: tp, ep: max(a.EpSize, 1),
-		fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeFP8}
+		fp8Row: rowDeepGEMM, stored: g.Global.WeightDType, H: g.Global.HiddenSize, arRow: rowJITAR, cache: plan.DtypeFP8, sm100: major == 10}
 	if major == 9 {
 		f.mode, f.expertsRow, f.attentionRow, f.cache = 0, rowGroupedDG, rowSparseTile, plan.DtypeBF16
 	}

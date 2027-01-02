@@ -38,8 +38,9 @@ func readAtMost(s *op.Shape, k int64) int64 {
 	return read
 }
 
-// tokenRowsIndex is the paged logits and the top-k; q states the indexer's heads, head dim and graph, keys its keys' flag.
-func tokenRowsIndex(s *op.Shape, logits, topk facts.RowID, q motif.Shape, keys uint32, k int64) []op.Problem {
+// tokenRowsIndex is the paged logits and the top-k; q states the indexer's heads, head dim and graph, keys its keys' flag,
+// split the kernel's (splitKeys).
+func tokenRowsIndex(s *op.Shape, logits, topk facts.RowID, q motif.Shape, keys, split uint32, k int64) []op.Problem {
 	r := rowsOf(s)
 	if r.rows == 0 {
 		return nil
@@ -53,7 +54,7 @@ func tokenRowsIndex(s *op.Shape, logits, topk facts.RowID, q motif.Shape, keys u
 	if r.rows <= topkClusters {
 		pick = tagged(topk, dispatch.ProblemReduction, mcsa.KernelTopKCoop, motif.Shape{M: r.rows, N: k, K: q.Batch, Batch: coopWide, Flags: q.Flags})
 	}
-	q.Flags |= keys
+	q.Flags |= keys | split
 	return []op.Problem{tagged(logits, dispatch.ProblemAttention, mcsa.KernelMQAPaged, q), pick}
 }
 

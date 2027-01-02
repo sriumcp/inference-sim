@@ -130,6 +130,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 	if arch == mistralLarge3 {
 		f.asMistral()
 	}
+	f.sm100 = major == 10
 	f.neverWhole = rel.NoWholeGLMPrefill && major == 10 && arch == "GlmMoeDsaForCausalLM"
 	kinds := map[string]*model.LayerKind{}
 	for i := range g.LayerKinds {
@@ -160,7 +161,7 @@ func lowerDeepseek(p *plan.PoolPlan, a *config.ServerArgs, g *model.Graph, chip 
 		KernelImpl: plan.KernelImpl{Library: "sglang", Version: blissglang.Upstream.Version, Variant: "engine-host", Arch: sm,
 			CodeHash: blissglang.Upstream.Commit, Toolkit: "cpython"}})
 	if p.Drafts.Chain > 0 {
-		f.into = &p.DraftLayers
+		f.into, f.drafting = &p.DraftLayers, true
 		if rel.TritonDraftExperts && f.expertsRow == rowTRTExperts {
 			f.mode, f.aligned, f.expertsRow = 0, tritonFiles(chip), rowTritonMoE
 		}
@@ -202,6 +203,7 @@ type deepseekForward struct {
 	// the experts' row with its launch sequence, and the attention's (as qwen35Forward's)
 	expertsRow, attentionRow forwardRow
 	mode, aligned            int
+	sm100, drafting          bool // compute capability 10; the forward being stated is a drafter's
 	neverWhole               bool // no sparse prefill attends whole (config.Release.NoWholeGLMPrefill)
 	row                      func(forwardRow) plan.KernelImpl
 	err                      error
@@ -347,6 +349,12 @@ func (f *deepseekForward) layer(i int, kind *model.LayerKind) error {
 			}
 			shape := plan.PrimitiveShape{Heads: ix.NumQHeads, HeadDim: ix.HeadDim, KVHeads: ix.CompressRatio, M: att.IndexTopK, N: ql, K: f.H, Format: format}
 			shape.Window = f.indexBuild()
+			if f.sm100 && !f.rel.ScoresKeysInPairs {
+				shape.Window |= shapeflag.IndexSplitKeys
+			}
+			if f.sm100 && !f.rel.ScoresRowsApart && !f.drafting && !pooled(kind) {
+				shape.Window |= shapeflag.IndexPairedRows
+			}
 			if !joined {
 				f.entry(i, plan.RoleDSAIndexer, r, shape, false)
 			} else {

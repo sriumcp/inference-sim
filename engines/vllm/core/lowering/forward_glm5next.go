@@ -341,8 +341,8 @@ func (x *glm5Next) latent(i int, kind *model.LayerKind, att *model.Node) error {
 	if x.draft {
 		ranks, bits = 0, shapeflag.TokenFirstPass
 	}
-	if x.blackwell { // DeepGEMM's kernel for rows of one length each takes a request's rows two a block (sm100_paged_mqa_logits.cuh)
-		bits |= shapeflag.TokenPairedRows | shapeflag.TokenWide
+	if x.blackwell { // DeepGEMM's kernel for rows of one length each takes a request's rows two a block together (sm100_mqa_logits.cuh)
+		bits |= shapeflag.TokenPairedRows | shapeflag.TokenSplitKeys | shapeflag.TokenWide
 	}
 	x.entry(i, plan.RoleTokenIndex, rowDeepGEMM, plan.PrimitiveShape{Heads: idx.NumQHeads, HeadDim: idx.HeadDim, M: x.topk, N: ranks, K: bits, KVHeads: idx.CompressRatio}, false)
 	cache, format, planned := plan.DtypeBF16, bf16Format, shapeflag.TokenPlanned
